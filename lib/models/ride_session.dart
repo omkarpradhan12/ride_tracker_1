@@ -1,3 +1,5 @@
+import '../utils/gpx_exporter.dart';
+
 class RideSession {
   final DateTime startTime;
   DateTime? endTime;
@@ -9,7 +11,6 @@ class RideSession {
   RideSession({required this.startTime, List<double>? segmentSpeeds})
       : segmentSpeeds = segmentSpeeds ?? [];
 
-  // Java-style calculation for Average Speed
   double get avgSpeed {
     if (endTime == null) return 0.0;
     final durationHours = endTime!.difference(startTime).inSeconds / 3600;
@@ -19,10 +20,12 @@ class RideSession {
   bool get hasSegmentSpeeds => segmentSpeeds.isNotEmpty;
 
   factory RideSession.fromJson(Map<String, dynamic> json) {
+    final rawStart = (json['startTime'] ?? json['date']) as String;
     final session = RideSession(
-      startTime: DateTime.parse(json['startTime'] as String),
+      startTime: DateTime.parse(rawStart),
       segmentSpeeds: json['segmentSpeeds'] != null
-          ? List<double>.from((json['segmentSpeeds'] as List).map((e) => (e as num).toDouble()))
+          ? List<double>.from(
+              (json['segmentSpeeds'] as List).map((e) => (e as num).toDouble()))
           : [],
     );
 
@@ -30,34 +33,18 @@ class RideSession {
         ? DateTime.parse(json['endTime'] as String)
         : null;
     session.topSpeed = (json['topSpeed'] as num?)?.toDouble() ?? 0.0;
-    session.totalDistance = (json['totalDistance'] as num?)?.toDouble() ?? 0.0;
-    session.route = [];
-    if (json['route'] != null) {
-      final rawRoute = json['route'] as List;
-      for (final item in rawRoute) {
-        if (item is List && item.length >= 2) {
-          session.route.add({
-            'latitude': (item[0] as num).toDouble(),
-            'longitude': (item[1] as num).toDouble(),
-          });
-        } else if (item is Map) {
-          final map = Map<String, dynamic>.from(item);
-          final lat = map['latitude'] ?? map['lat'];
-          final lon = map['longitude'] ?? map['lng'] ?? map['lon'];
-          if (lat != null && lon != null) {
-            session.route.add({
-              'latitude': (lat as num).toDouble(),
-              'longitude': (lon as num).toDouble(),
-            });
-          }
-        }
-      }
-    }
+    session.totalDistance =
+        ((json['totalDistance'] ?? json['distance']) as num?)?.toDouble() ?? 0.0;
+
+    final parsed = RideExportHelper.parseRoutePoints(json['route']);
+    session.route = parsed
+        .map((p) => {'latitude': p.latitude, 'longitude': p.longitude})
+        .toList();
     return session;
   }
 
   Map<String, dynamic> toJson() {
-    final data = {
+    final data = <String, dynamic>{
       'startTime': startTime.toIso8601String(),
       'endTime': endTime?.toIso8601String(),
       'topSpeed': topSpeed,
