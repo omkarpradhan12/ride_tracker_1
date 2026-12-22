@@ -38,7 +38,8 @@ void main() async {
       listenable: SettingsService.instance,
       builder: (context, _) => MaterialApp(
         theme: SwiftTheme.buildTheme(),
-        home: const MainNavigation(),
+        // ignore: prefer_const_constructors
+        home: MainNavigation(),
         debugShowCheckedModeBanner: false,
       ),
     ),
@@ -171,8 +172,10 @@ class _MainNavigationState extends State<MainNavigation>
         children: [
           GPSDashboard(key: _gpsDashboardKey, onRideSaved: _onRideSaved),
           HistoryPage(key: _historyKey),
-          const FuelPage(),
-          const GaragePage(),
+          // ignore: prefer_const_constructors
+          FuelPage(),
+          // ignore: prefer_const_constructors
+          GaragePage(),
           SettingsPage(
             onRidesChanged: () => _historyKey.currentState?.reload(),
           ),

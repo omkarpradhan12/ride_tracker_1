@@ -413,12 +413,15 @@ class GPSDashboardState extends State<GPSDashboard>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Column(
-      children: [
-        _buildStatPanel(),
-        Expanded(child: _buildMap()),
-        _buildActionRow(),
-      ],
+    return ListenableBuilder(
+      listenable: SettingsService.instance,
+      builder: (context, _) => Column(
+        children: [
+          _buildStatPanel(),
+          Expanded(child: _buildMap()),
+          _buildActionRow(),
+        ],
+      ),
     );
   }
 

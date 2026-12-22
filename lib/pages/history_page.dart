@@ -380,35 +380,49 @@ class HistoryPageState extends State<HistoryPage> {
   Widget build(BuildContext context) {
     final visibleIndices = _filteredIndices();
 
-    return Scaffold(
-      backgroundColor: SwiftTheme.bgBase,
-      appBar: AppBar(
-        title: Text(
-          isSelectionMode
-              ? "SELECT (${selectedRides.length})"
-              : (isArchiveView
-                  ? "ARCHIVES"
-                  : (isViewingArchived ? "ARCHIVED RIDES" : "RIDE LOGS")),
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            letterSpacing: 1.5,
-          ),
-        ),
-        backgroundColor: SwiftTheme.surface,
-        actions: [
-          if (isSelectionMode) ...[
-            IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Cancel selection',
-              onPressed: () => setState(() {
-                isSelectionMode = false;
-                selectedRides.clear();
-              }),
+    return ListenableBuilder(
+      listenable: SettingsService.instance,
+      builder: (context, _) => Scaffold(
+        backgroundColor: SwiftTheme.bgBase,
+        appBar: AppBar(
+          title: Text(
+            isSelectionMode
+                ? "SELECT (${selectedRides.length})"
+                : (isArchiveView
+                    ? "ARCHIVES"
+                    : (isViewingArchived ? "ARCHIVED RIDES" : "RIDE LOGS")),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              letterSpacing: 1.5,
             ),
-            _buildSelectionContextMenu(),
-          ] else if (isArchiveView) ...[
+          ),
+          backgroundColor: SwiftTheme.surface,
+          actions: [
+            if (isSelectionMode) ...[
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Cancel selection',
+                onPressed: () => setState(() {
+                  isSelectionMode = false;
+                  selectedRides.clear();
+                }),
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.layers,
+                  color: selectedRides.isNotEmpty
+                      ? SwiftTheme.accent
+                      : Colors.white24,
+                ),
+                tooltip: 'Merge / Bundle',
+                onPressed: selectedRides.isNotEmpty
+                    ? () => _openMergeStudio(initialMode: MergeStudioMode.combine)
+                    : null,
+              ),
+              _buildSelectionContextMenu(),
+            ] else if (isArchiveView) ...[
             IconButton(
               icon: const Icon(Icons.close),
               onPressed: () => reload(),
@@ -540,120 +554,104 @@ class HistoryPageState extends State<HistoryPage> {
                 ),
               ],
             ),
+    ),
     );
   }
 
   Widget _buildSelectionContextMenu() {
     final hasAny = selectedRides.isNotEmpty;
-    final canMerge = selectedRides.length >= 2;
-    final menuStyle = MenuStyle(
-      backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
-      shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-    );
-
-    return MenuAnchor(
-      style: menuStyle,
-      builder: (context, controller, child) {
-        return IconButton(
-          icon: Icon(Icons.more_vert, color: SwiftTheme.accent),
-          tooltip: 'Selection actions',
-          onPressed: () {
-            if (controller.isOpen) {
-              controller.close();
-            } else {
-              controller.open();
-            }
-          },
-        );
+    return PopupMenuButton<String>(
+      icon: Icon(Icons.more_vert, color: SwiftTheme.accent),
+      tooltip: 'Selection actions',
+      color: SwiftTheme.surfaceElevated,
+      onSelected: (value) {
+        if (value == 'archive') _confirmArchive();
+        if (value == 'delete') _confirmDeleteSelected();
+        if (value == 'combine') {
+          _openMergeStudio(initialMode: MergeStudioMode.combine);
+        }
+        if (value == 'stack') {
+          _openMergeStudio(initialMode: MergeStudioMode.stack);
+        }
       },
-      menuChildren: [
-        SubmenuButton(
-          style: ButtonStyle(
-            foregroundColor: const WidgetStatePropertyAll(Colors.white),
-            backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'combine',
+          enabled: hasAny,
+          child: Row(
+            children: [
+              Icon(
+                Icons.merge_type,
+                color: hasAny ? SwiftTheme.accent : Colors.white24,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Combine Trip',
+                style: TextStyle(color: hasAny ? Colors.white : Colors.white38),
+              ),
+            ],
           ),
-          menuStyle: menuStyle,
-          leadingIcon: Icon(
-            Icons.inventory_2_outlined,
-            color: SwiftTheme.accent,
-            size: 18,
+        ),
+        PopupMenuItem(
+          value: 'stack',
+          enabled: hasAny,
+          child: Row(
+            children: [
+              Icon(
+                Icons.layers,
+                color: hasAny ? SwiftTheme.green : Colors.white24,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  'Stack / Bundle',
+                  style: TextStyle(color: hasAny ? Colors.white : Colors.white38),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
-          menuChildren: [
-            MenuItemButton(
-              leadingIcon: Icon(
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'archive',
+          enabled: hasAny,
+          child: Row(
+            children: [
+              Icon(
                 Icons.archive_outlined,
                 color: hasAny ? SwiftTheme.accent : Colors.white24,
                 size: 18,
               ),
-              onPressed: hasAny ? _confirmArchive : null,
-              child: Text(
+              const SizedBox(width: 10),
+              Text(
                 'Archive Selected',
-                style: TextStyle(
-                  color: hasAny ? Colors.white : Colors.white38,
-                ),
+                style: TextStyle(color: hasAny ? Colors.white : Colors.white38),
               ),
-            ),
-            MenuItemButton(
-              leadingIcon: Icon(
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'delete',
+          enabled: hasAny,
+          child: Row(
+            children: [
+              Icon(
                 Icons.delete_outline,
                 color: hasAny ? Colors.redAccent : Colors.white24,
                 size: 18,
               ),
-              onPressed: hasAny ? _confirmDeleteSelected : null,
-              child: Text(
+              const SizedBox(width: 10),
+              Text(
                 'Delete Selected',
                 style: TextStyle(
                   color: hasAny ? Colors.redAccent : Colors.white38,
                 ),
               ),
-            ),
-          ],
-          child: const Text('Archive / Delete'),
-        ),
-        SubmenuButton(
-          style: ButtonStyle(
-            foregroundColor: const WidgetStatePropertyAll(Colors.white),
-            backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
+            ],
           ),
-          menuStyle: menuStyle,
-          leadingIcon: Icon(
-            Icons.layers_outlined,
-            color: SwiftTheme.accent,
-            size: 18,
-          ),
-          menuChildren: [
-            MenuItemButton(
-              leadingIcon: Icon(
-                Icons.layers,
-                color: canMerge ? SwiftTheme.green : Colors.white24,
-                size: 18,
-              ),
-              onPressed: canMerge ? _promptSuperimposeSelected : null,
-              child: Text(
-                'Superimpose Stack',
-                style: TextStyle(
-                  color: canMerge ? Colors.white : Colors.white38,
-                ),
-              ),
-            ),
-            MenuItemButton(
-              leadingIcon: Icon(
-                Icons.merge_type,
-                color: hasAny ? SwiftTheme.accent : Colors.white24,
-                size: 18,
-              ),
-              onPressed: hasAny ? _promptCombineSelected : null,
-              child: Text(
-                'Combine Trip',
-                style: TextStyle(
-                  color: hasAny ? Colors.white : Colors.white38,
-                ),
-              ),
-            ),
-          ],
-          child: const Text('Stack / Combine'),
         ),
       ],
     );
@@ -912,6 +910,7 @@ class HistoryPageState extends State<HistoryPage> {
                 onSelected: (value) async {
                   final rideMap = Map<String, dynamic>.from(ride);
                   if (value == 'rename') _renameRide(rideMap);
+                  if (value == 'add_to_bundle') _quickAddToBundle(rideMap);
                   if (value == 'share_file') {
                     RideExportHelper.shareRideJson(rideMap);
                   }
@@ -940,6 +939,23 @@ class HistoryPageState extends State<HistoryPage> {
                         const SizedBox(width: 10),
                         const Text(
                           "Rename Ride",
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'add_to_bundle',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.playlist_add,
+                          color: SwiftTheme.accent,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 10),
+                        const Text(
+                          "Add to Bundle...",
                           style: TextStyle(color: Colors.white),
                         ),
                       ],
@@ -1249,10 +1265,14 @@ class HistoryPageState extends State<HistoryPage> {
     }
   }
 
-  Future<void> _promptCombineSelected() async {
-    final chosen = selectedRides
-        .map((i) => Map<String, dynamic>.from(rides[i] as Map))
-        .toList();
+  Future<void> _openMergeStudio({
+    MergeStudioMode initialMode = MergeStudioMode.combine,
+    List<Map<String, dynamic>>? preselected,
+  }) async {
+    final chosen = preselected ??
+        selectedRides
+            .map((i) => Map<String, dynamic>.from(rides[i] as Map))
+            .toList();
     if (chosen.isEmpty) return;
 
     final allUnbundled = rides
@@ -1261,11 +1281,19 @@ class HistoryPageState extends State<HistoryPage> {
         .map((r) => Map<String, dynamic>.from(r))
         .toList();
 
+    final existingStacks = rides
+        .whereType<Map>()
+        .where((r) => r['type'] == 'commute_stack')
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+
     final initialKeys = chosen
-        .map((r) => (r['filePath'] ?? r['date'] ?? r['startTime'] ?? '').toString())
+        .map(
+          (r) => (r['filePath'] ?? r['date'] ?? r['startTime'] ?? '').toString(),
+        )
         .toSet();
 
-    final result = await showModalBottomSheet<CombinePreviewResult>(
+    final result = await showModalBottomSheet<MergeStudioResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: SwiftTheme.surfaceElevated,
@@ -1275,15 +1303,40 @@ class HistoryPageState extends State<HistoryPage> {
       builder: (_) => CombinePreviewSheet(
         allCandidateRides: allUnbundled,
         initialSelectedPathsOrDates: initialKeys,
+        existingStacks: existingStacks,
+        initialMode: initialMode,
       ),
     );
 
-    if (result == null || result.rides.length < 2) return;
+    if (result == null || result.rides.isEmpty) return;
 
-    await RideMergeService.instance.mergeRidesSequentially(
-      result.rides,
-      name: result.name,
-    );
+    String feedback;
+    if (result.mode == MergeStudioMode.combine) {
+      if (result.rides.length < 2) return;
+      await RideMergeService.instance.mergeRidesSequentially(
+        result.rides,
+        name: result.name,
+      );
+      feedback = 'Combined ${result.rides.length} rides into "${result.name}"';
+    } else if (result.targetStack != null) {
+      await RideMergeService.instance.appendRidesToStack(
+        result.targetStack!,
+        result.rides,
+      );
+      final targetName =
+          (result.targetStack!['name'] as String?) ?? 'Bundle';
+      feedback =
+          'Added ${result.rides.length} ride(s) to "$targetName"';
+    } else {
+      if (result.rides.length < 2) return;
+      await RideMergeService.instance.createCommuteStack(
+        result.rides,
+        name: result.name,
+      );
+      feedback =
+          'Created "${result.name}" bundle with ${result.rides.length} runs';
+    }
+
     if (!mounted) return;
     setState(() {
       isSelectionMode = false;
@@ -1291,37 +1344,147 @@ class HistoryPageState extends State<HistoryPage> {
     });
     reload();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Combined ${result.rides.length} rides into "${result.name}"',
-        ),
-      ),
+      SnackBar(content: Text(feedback)),
     );
   }
 
-  Future<void> _promptSuperimposeSelected() async {
-    final chosen = selectedRides
-        .map((i) => Map<String, dynamic>.from(rides[i] as Map))
-        .toList();
-    if (chosen.length < 2) return;
-
-    final name = await _showRenameDialog(
-      context,
-      'Superimpose ${chosen.length} Rides',
-      'Office Commute',
-    );
-    if (name == null || name.isEmpty) return;
-
-    await RideMergeService.instance.createCommuteStack(chosen, name: name);
-    setState(() {
-      isSelectionMode = false;
-      selectedRides.clear();
-    });
-    reload();
+  Future<void> _quickAddToBundle(Map<String, dynamic> ride) async {
+    final stacks =
+        await RideMergeService.instance.loadAllCommuteStacks(attachFilePath: true);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Created "$name" stack with ${chosen.length} runs'),
+
+    stacks.sort((a, b) {
+      final ma = RideMergeService.instance.ridesMatchStack(ride, a);
+      final mb = RideMergeService.instance.ridesMatchStack(ride, b);
+      if (ma != mb) return ma ? -1 : 1;
+      return 0;
+    });
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: SwiftTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'ADD RIDE TO BUNDLE',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.0,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (stacks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'No existing commute bundles yet.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              )
+            else
+              ...stacks.map((stack) {
+                final sName = (stack['name'] as String?) ?? 'Commute Bundle';
+                final count = ((stack['runs'] as List?)?.length ?? 0);
+                final isMatch =
+                    RideMergeService.instance.ridesMatchStack(ride, stack);
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: SwiftTheme.accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.layers, color: SwiftTheme.accent, size: 18),
+                  ),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          sName,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isMatch) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: SwiftTheme.green.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'MATCH',
+                            style: TextStyle(
+                              color: SwiftTheme.green,
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  subtitle: Text(
+                    '$count runs',
+                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                  ),
+                  onTap: () async {
+                    await RideMergeService.instance.appendRidesToStack(
+                      stack,
+                      [ride],
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    reload();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Added ride to "$sName"')),
+                    );
+                  },
+                );
+              }),
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: SwiftTheme.accent,
+                foregroundColor: Colors.black,
+                minimumSize: const Size(double.infinity, 46),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openMergeStudio(
+                  initialMode: MergeStudioMode.stack,
+                  preselected: [ride],
+                );
+              },
+              icon: const Icon(Icons.add),
+              label: const Text(
+                'CREATE NEW BUNDLE IN STUDIO',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

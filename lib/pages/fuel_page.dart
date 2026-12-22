@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/fuel_fill.dart';
 import '../services/fuel_service.dart';
+import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import 'fuel_dashboard.dart';
 
@@ -18,94 +19,94 @@ class _FuelPageState extends State<FuelPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: const Text(
-          "PETROL LOGS",
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 2,
-          ),
-        ),
-        backgroundColor: const Color(0xFF121212),
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: Icon(Icons.insights, color: SwiftTheme.accent),
-            tooltip: 'Fuel Trends & Analytics',
-            onPressed: _openAnalyticsPage,
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showFuelFormDialog(),
-        backgroundColor: SwiftTheme.accent,
-        child: const Icon(Icons.local_gas_station, color: Colors.black),
-      ),
-      body: ListenableBuilder(
-        listenable: FuelService.instance,
-        builder: (context, _) {
-          final service = FuelService.instance;
-          final fills = service.fills;
-          final hasOlderFills = fills.length > _defaultVisibleFills;
-          final visibleFills = _showAllFills
-              ? fills
-              : fills.take(_defaultVisibleFills).toList();
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        FuelService.instance,
+        SettingsService.instance,
+      ]),
+      builder: (context, _) {
+        final service = FuelService.instance;
+        final fills = service.fills;
+        final hasOlderFills = fills.length > _defaultVisibleFills;
+        final visibleFills = _showAllFills
+            ? fills
+            : fills.take(_defaultVisibleFills).toList();
 
-          if (service.isLoading) {
-            return Center(
-              child: CircularProgressIndicator(color: SwiftTheme.accent),
-            );
-          }
-
-          if (fills.isEmpty) {
-            return Column(
-              children: [
-                _buildSummaryHeader(service),
-                const Expanded(
-                  child: Center(
-                    child: Text(
-                      "No petrol records yet.",
-                      style: TextStyle(color: Colors.white24, fontSize: 13),
+        return Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            title: const Text(
+              "PETROL LOGS",
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2,
+              ),
+            ),
+            backgroundColor: const Color(0xFF121212),
+            foregroundColor: Colors.white,
+            actions: [
+              IconButton(
+                icon: Icon(Icons.insights, color: SwiftTheme.accent),
+                tooltip: 'Fuel Trends & Analytics',
+                onPressed: _openAnalyticsPage,
+              ),
+            ],
+          ),
+          floatingActionButton: FloatingActionButton(
+            onPressed: () => _showFuelFormDialog(),
+            backgroundColor: SwiftTheme.accent,
+            child: const Icon(Icons.local_gas_station, color: Colors.black),
+          ),
+          body: service.isLoading
+              ? Center(
+                  child: CircularProgressIndicator(color: SwiftTheme.accent),
+                )
+              : fills.isEmpty
+                  ? Column(
+                      children: [
+                        _buildSummaryHeader(service),
+                        const Expanded(
+                          child: Center(
+                            child: Text(
+                              "No petrol records yet.",
+                              style: TextStyle(
+                                color: Colors.white24,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 120),
+                      itemCount:
+                          1 + visibleFills.length + (hasOlderFills ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return Column(
+                            children: [
+                              _buildSummaryHeader(service),
+                              const SizedBox(height: 6),
+                              // ignore: prefer_const_constructors
+                              FuelDashboard(),
+                              const SizedBox(height: 10),
+                            ],
+                          );
+                        }
+                        final fillIndex = index - 1;
+                        if (hasOlderFills &&
+                            fillIndex == visibleFills.length) {
+                          return _buildLoadMoreButton(
+                            hiddenCount: fills.length - _defaultVisibleFills,
+                          );
+                        }
+                        return _buildFuelCard(visibleFills[fillIndex]);
+                      },
                     ),
-                  ),
-                ),
-              ],
-            );
-          }
-
-          // Index 0: summary header + collapsible analytics dashboard.
-          // Index 1..visibleFills.length: refuel cards.
-          // Last index (if >10 fills): Load older / collapse toggle button.
-          final itemCount = 1 + visibleFills.length + (hasOlderFills ? 1 : 0);
-
-          return ListView.builder(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 120),
-            itemCount: itemCount,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Column(
-                  children: [
-                    _buildSummaryHeader(service),
-                    const SizedBox(height: 6),
-                    const FuelDashboard(),
-                    const SizedBox(height: 10),
-                  ],
-                );
-              }
-              final fillIndex = index - 1;
-              if (hasOlderFills && fillIndex == visibleFills.length) {
-                return _buildLoadMoreButton(
-                  hiddenCount: fills.length - _defaultVisibleFills,
-                );
-              }
-              return _buildFuelCard(visibleFills[fillIndex]);
-            },
-          );
-        },
-      ),
+        );
+      },
     );
   }
 
@@ -127,8 +128,9 @@ class _FuelPageState extends State<FuelPage> {
             backgroundColor: const Color(0xFF121212),
             foregroundColor: Colors.white,
           ),
-          body: const SingleChildScrollView(
-            padding: EdgeInsets.symmetric(vertical: 16),
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            // ignore: prefer_const_constructors
             child: FuelDashboard(initiallyExpanded: true),
           ),
         ),

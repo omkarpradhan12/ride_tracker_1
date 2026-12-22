@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ride_tracker_1/models/service_task.dart';
 import 'package:ride_tracker_1/pages/commute_stack_page.dart';
 import 'package:ride_tracker_1/pages/fuel_dashboard.dart';
+import 'package:ride_tracker_1/pages/fuel_page.dart';
 import 'package:ride_tracker_1/pages/garage_page.dart';
 import 'package:ride_tracker_1/pages/history_page.dart';
 import 'package:ride_tracker_1/pages/ride_details_page.dart';
@@ -442,7 +443,7 @@ void main() {
   });
 
   testWidgets(
-      'HistoryPage long-press enters selection mode with Archive/Delete and Stack/Combine submenus',
+      'HistoryPage long-press enters selection mode with Merge / Bundle and Selection actions menu',
       (WidgetTester tester) async {
     File('${docsDir.path}${Platform.pathSeparator}ride_1700003000.json')
         .writeAsStringSync(jsonEncode({
@@ -471,13 +472,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('SELECT (1)'), findsOneWidget);
+    expect(find.byTooltip('Merge / Bundle'), findsOneWidget);
     expect(find.byTooltip('Selection actions'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Selection actions'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Archive / Delete'), findsOneWidget);
-    expect(find.text('Stack / Combine'), findsOneWidget);
+    expect(find.text('Combine Trip'), findsOneWidget);
+    expect(find.text('Stack / Bundle'), findsOneWidget);
+    expect(find.text('Archive Selected'), findsOneWidget);
+    expect(find.text('Delete Selected'), findsOneWidget);
   });
 
   testWidgets('FuelDashboard shows Petrol Rate Trend (₹/L) per litre chart',
@@ -676,16 +680,12 @@ void main() {
     await tester.longPress(find.text('LEG 1'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Selection actions'));
+    await tester.tap(find.byTooltip('Merge / Bundle'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Stack / Combine'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Combine Trip'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('COMBINE ROUTE PREVIEW'), findsOneWidget);
+    expect(find.text('MERGE STUDIO'), findsOneWidget);
+    expect(find.text('COMBINE (STITCH)'), findsOneWidget);
+    expect(find.text('STACK (BUNDLE)'), findsOneWidget);
     expect(find.text('SELECT AT LEAST 2 RIDES'), findsOneWidget);
     expect(find.text('4.00 km'), findsOneWidget);
 
@@ -718,5 +718,46 @@ void main() {
       () => RideService.instance.loadAllRides(),
     );
     expect(afterRides!.length, 1);
+  });
+
+  testWidgets('FuelPage and GaragePage update accent color live on switch',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            // ignore: prefer_const_constructors
+            Expanded(child: FuelPage()),
+            // ignore: prefer_const_constructors
+            Expanded(child: GaragePage()),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fabsBefore = tester
+        .widgetList<FloatingActionButton>(find.byType(FloatingActionButton))
+        .toList();
+    expect(fabsBefore.length, 2);
+    expect(
+      fabsBefore[0].backgroundColor,
+      AccentPreset.electricCyan.color,
+    );
+    expect(
+      fabsBefore[1].backgroundColor,
+      AccentPreset.electricCyan.color,
+    );
+
+    await tester.runAsync(
+      () => SettingsService.instance.setAccentPreset(AccentPreset.racingCrimson),
+    );
+    await tester.pumpAndSettle();
+
+    final fabsAfter = tester
+        .widgetList<FloatingActionButton>(find.byType(FloatingActionButton))
+        .toList();
+    expect(fabsAfter[0].backgroundColor, AccentPreset.racingCrimson.color);
+    expect(fabsAfter[1].backgroundColor, AccentPreset.racingCrimson.color);
   });
 }

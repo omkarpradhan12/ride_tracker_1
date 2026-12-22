@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'dart:ui' as ui;
 import '../services/fuel_service.dart';
+import '../services/settings_service.dart';
 import '../models/fuel_fill.dart';
 import '../theme/app_theme.dart';
 
@@ -26,7 +27,10 @@ class _FuelDashboardState extends State<FuelDashboard> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: FuelService.instance,
+      listenable: Listenable.merge([
+        FuelService.instance,
+        SettingsService.instance,
+      ]),
       builder: (context, _) {
         final service = FuelService.instance;
         final fills = service.getCostTrendData();

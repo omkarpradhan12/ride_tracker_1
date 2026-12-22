@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../models/service_task.dart';
 import '../services/service_tracker_service.dart';
+import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 
 class GaragePage extends StatefulWidget {
@@ -15,104 +16,106 @@ class GaragePage extends StatefulWidget {
 class GaragePageState extends State<GaragePage> {
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: SwiftTheme.bgBase,
-      appBar: AppBar(
-        title: const Text(
-          'GARAGE • BIKE CARE',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 1.8,
-          ),
-        ),
-        backgroundColor: SwiftTheme.surface,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: Icon(Icons.speed, color: SwiftTheme.accent),
-            tooltip: 'Calibrate bike odometer',
-            onPressed: _showOdometerDialog,
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'add_service_task_fab',
-        onPressed: () => _showTaskSheet(),
-        backgroundColor: SwiftTheme.accent,
-        child: const Icon(Icons.add, color: Colors.black),
-      ),
-      body: ListenableBuilder(
-        listenable: ServiceTrackerService.instance,
-        builder: (context, _) {
-          final service = ServiceTrackerService.instance;
-          if (service.isLoading) {
-            return Center(
-              child: CircularProgressIndicator(color: SwiftTheme.accent),
-            );
-          }
-
-          final now = DateTime.now();
-          final odoKm = service.effectiveOdometerKm;
-          final tasks = List<ServiceTask>.from(service.tasks)
-            ..sort((a, b) {
-              int rank(ServiceStatus s) {
-                switch (s) {
-                  case ServiceStatus.overdue:
-                    return 0;
-                  case ServiceStatus.dueSoon:
-                    return 1;
-                  case ServiceStatus.unlogged:
-                    return 2;
-                  case ServiceStatus.ok:
-                    return 3;
-                }
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        ServiceTrackerService.instance,
+        SettingsService.instance,
+      ]),
+      builder: (context, _) {
+        final service = ServiceTrackerService.instance;
+        final now = DateTime.now();
+        final odoKm = service.effectiveOdometerKm;
+        final tasks = List<ServiceTask>.from(service.tasks)
+          ..sort((a, b) {
+            int rank(ServiceStatus s) {
+              switch (s) {
+                case ServiceStatus.overdue:
+                  return 0;
+                case ServiceStatus.dueSoon:
+                  return 1;
+                case ServiceStatus.unlogged:
+                  return 2;
+                case ServiceStatus.ok:
+                  return 3;
               }
-
-              return rank(a.statusFor(now, odoKm))
-                  .compareTo(rank(b.statusFor(now, odoKm)));
-            });
-
-          int okCount = 0;
-          int dueSoonCount = 0;
-          int overdueCount = 0;
-          for (final t in tasks) {
-            final st = t.statusFor(now, odoKm);
-            if (st == ServiceStatus.overdue) {
-              overdueCount++;
-            } else if (st == ServiceStatus.dueSoon) {
-              dueSoonCount++;
-            } else if (st == ServiceStatus.ok) {
-              okCount++;
             }
-          }
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
-            children: [
-              _buildOdoHealthCard(
-                odoKm: odoKm,
-                okCount: okCount,
-                dueSoonCount: dueSoonCount,
-                overdueCount: overdueCount,
+            return rank(a.statusFor(now, odoKm))
+                .compareTo(rank(b.statusFor(now, odoKm)));
+          });
+
+        int okCount = 0;
+        int dueSoonCount = 0;
+        int overdueCount = 0;
+        for (final t in tasks) {
+          final st = t.statusFor(now, odoKm);
+          if (st == ServiceStatus.overdue) {
+            overdueCount++;
+          } else if (st == ServiceStatus.dueSoon) {
+            dueSoonCount++;
+          } else if (st == ServiceStatus.ok) {
+            okCount++;
+          }
+        }
+
+        return Scaffold(
+          backgroundColor: SwiftTheme.bgBase,
+          appBar: AppBar(
+            title: const Text(
+              'GARAGE • BIKE CARE',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.8,
               ),
-              const SizedBox(height: 16),
-              if (tasks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
-                  child: Center(
-                    child: Text(
-                      'No maintenance tasks yet. Tap + to add one.',
-                      style: TextStyle(color: Colors.white38, fontSize: 13),
-                    ),
-                  ),
-                )
-              else
-                ...tasks.map((t) => _buildTaskCard(t, now, odoKm)),
+            ),
+            backgroundColor: SwiftTheme.surface,
+            foregroundColor: Colors.white,
+            actions: [
+              IconButton(
+                icon: Icon(Icons.speed, color: SwiftTheme.accent),
+                tooltip: 'Calibrate bike odometer',
+                onPressed: _showOdometerDialog,
+              ),
             ],
-          );
-        },
-      ),
+          ),
+          floatingActionButton: FloatingActionButton(
+            heroTag: 'add_service_task_fab',
+            onPressed: () => _showTaskSheet(),
+            backgroundColor: SwiftTheme.accent,
+            child: const Icon(Icons.add, color: Colors.black),
+          ),
+          body: service.isLoading
+              ? Center(
+                  child: CircularProgressIndicator(color: SwiftTheme.accent),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+                  children: [
+                    _buildOdoHealthCard(
+                      odoKm: odoKm,
+                      okCount: okCount,
+                      dueSoonCount: dueSoonCount,
+                      overdueCount: overdueCount,
+                    ),
+                    const SizedBox(height: 16),
+                    if (tasks.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 48),
+                        child: Center(
+                          child: Text(
+                            'No maintenance tasks yet. Tap + to add one.',
+                            style:
+                                TextStyle(color: Colors.white38, fontSize: 13),
+                          ),
+                        ),
+                      )
+                    else
+                      ...tasks.map((t) => _buildTaskCard(t, now, odoKm)),
+                  ],
+                ),
+        );
+      },
     );
   }
 
