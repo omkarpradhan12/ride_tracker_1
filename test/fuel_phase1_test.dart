@@ -222,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Mileage Trend (KM/L)'), findsOneWidget);
-    expect(find.text('Fuel Cost Trend (₹)'), findsOneWidget);
+    expect(find.text('Petrol Rate Trend (₹/L)'), findsOneWidget);
     expect(find.text('Efficiency Trend (KM/₹)'), findsOneWidget);
   });
 }

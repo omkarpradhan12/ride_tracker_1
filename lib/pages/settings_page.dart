@@ -379,54 +379,141 @@ class _SettingsPageState extends State<SettingsPage> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: AccentPreset.values.map((preset) {
-              final selected = _accentPreset == preset;
-              return GestureDetector(
-                onTap: () async {
-                  setState(() => _accentPreset = preset);
-                  await SettingsService.instance.setAccentPreset(preset);
-                },
+            children: [
+              ...AccentPreset.values.map((preset) {
+                final hasCustom = SettingsService.instance.hasCustomAccent;
+                final selected = !hasCustom && _accentPreset == preset;
+                return GestureDetector(
+                  onTap: () async {
+                    setState(() => _accentPreset = preset);
+                    await SettingsService.instance.setAccentPreset(preset);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? preset.color.withValues(alpha: 0.2)
+                          : Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: selected ? preset.color : Colors.white12,
+                        width: selected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: preset.color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          preset.label,
+                          style: TextStyle(
+                            color: selected ? preset.color : Colors.white70,
+                            fontSize: 12,
+                            fontWeight:
+                                selected ? FontWeight.bold : FontWeight.normal,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              GestureDetector(
+                onTap: _pickCustomAccentColor,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 7,
                   ),
                   decoration: BoxDecoration(
-                    color: selected
-                        ? preset.color.withValues(alpha: 0.2)
+                    color: SettingsService.instance.hasCustomAccent
+                        ? SwiftTheme.accent.withValues(alpha: 0.2)
                         : Colors.white.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: selected ? preset.color : Colors.white12,
-                      width: selected ? 1.5 : 1,
+                      color: SettingsService.instance.hasCustomAccent
+                          ? SwiftTheme.accent
+                          : Colors.white12,
+                      width: SettingsService.instance.hasCustomAccent ? 1.5 : 1,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: preset.color,
-                          shape: BoxShape.circle,
-                        ),
+                      Icon(
+                        Icons.palette_outlined,
+                        size: 14,
+                        color: SettingsService.instance.hasCustomAccent
+                            ? SwiftTheme.accent
+                            : Colors.white70,
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        preset.label,
+                        'Custom',
                         style: TextStyle(
-                          color: selected ? preset.color : Colors.white70,
+                          color: SettingsService.instance.hasCustomAccent
+                              ? SwiftTheme.accent
+                              : Colors.white70,
                           fontSize: 12,
-                          fontWeight:
-                              selected ? FontWeight.bold : FontWeight.normal,
+                          fontWeight: SettingsService.instance.hasCustomAccent
+                              ? FontWeight.bold
+                              : FontWeight.normal,
                         ),
                       ),
                     ],
                   ),
                 ),
-              );
-            }).toList(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickCustomAccentColor() async {
+    Color picked = SwiftTheme.accent;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SwiftTheme.surfaceElevated,
+        title: const Text(
+          'Pick Custom Accent',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: SingleChildScrollView(
+          child: ColorPicker(
+            pickerColor: picked,
+            onColorChanged: (c) => picked = c,
+            enableAlpha: false,
+            displayThumbColor: true,
+            pickerAreaHeightPercent: 0.7,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: SwiftTheme.accent),
+            onPressed: () async {
+              await SettingsService.instance.setCustomAccentColor(picked);
+              if (mounted) setState(() {});
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Apply', style: TextStyle(color: Colors.black)),
           ),
         ],
       ),

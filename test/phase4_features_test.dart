@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,8 +9,10 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ride_tracker_1/models/service_task.dart';
+import 'package:ride_tracker_1/pages/fuel_dashboard.dart';
 import 'package:ride_tracker_1/pages/garage_page.dart';
 import 'package:ride_tracker_1/pages/history_page.dart';
+import 'package:ride_tracker_1/pages/ride_details_page.dart';
 import 'package:ride_tracker_1/services/fuel_service.dart';
 import 'package:ride_tracker_1/services/ride_merge_service.dart';
 import 'package:ride_tracker_1/services/ride_service.dart';
@@ -31,8 +34,119 @@ class _Phase4PathProvider extends PathProviderPlatform
   Future<String?> getDownloadsPath() async => downloadsPath;
 }
 
+class _MockTileHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _MockHttpClient();
+}
+
+const List<int> _transparentPng = <int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+class _MockHttpClient implements HttpClient {
+  @override
+  bool autoUncompress = true;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async => _MockHttpClientRequest();
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async =>
+      _MockHttpClientRequest();
+  @override
+  void close({bool force = false}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpClientRequest implements HttpClientRequest {
+  @override
+  final HttpHeaders headers = _MockHttpHeaders();
+  @override
+  bool followRedirects = true;
+  @override
+  int maxRedirects = 5;
+  @override
+  bool persistentConnection = true;
+  @override
+  int contentLength = -1;
+  @override
+  Future<dynamic> addStream(Stream<List<int>> stream) => stream.drain<void>();
+  @override
+  Future<HttpClientResponse> close() async => _MockHttpClientResponse();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpHeaders implements HttpHeaders {
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  void forEach(void Function(String name, List<String> values) action) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpClientResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  @override
+  int get statusCode => 200;
+  @override
+  int get contentLength => _transparentPng.length;
+  @override
+  bool get isRedirect => false;
+  @override
+  bool get persistentConnection => true;
+  @override
+  List<RedirectInfo> get redirects => const [];
+  @override
+  List<Cookie> get cookies => const [];
+  @override
+  X509Certificate? get certificate => null;
+  @override
+  HttpConnectionInfo? get connectionInfo => null;
+  @override
+  String get reasonPhrase => 'OK';
+  @override
+  final HttpHeaders headers = _MockHttpHeaders();
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      Stream<List<int>>.value(_transparentPng).listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  HttpOverrides? previousOverrides;
+
+  setUpAll(() {
+    previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = _MockTileHttpOverrides();
+  });
+
+  tearDownAll(() {
+    HttpOverrides.global = previousOverrides;
+  });
 
   late Directory tempRoot;
   late Directory docsDir;
@@ -59,8 +173,9 @@ void main() {
     } catch (_) {}
   });
 
-  test('AccentPreset defaults to Electric Cyan and persists user switch',
+  test('AccentPreset defaults to Electric Cyan and persists user switch & custom color',
       () async {
+    expect(AccentPreset.values.length, greaterThanOrEqualTo(12));
     expect(SettingsService.instance.accentPreset, AccentPreset.electricCyan);
     expect(SwiftTheme.accent, AccentPreset.electricCyan.color);
 
@@ -70,6 +185,14 @@ void main() {
 
     await SettingsService.instance.init();
     expect(SettingsService.instance.accentPreset, AccentPreset.racingCrimson);
+
+    const custom = Color(0xFF12AB34);
+    await SettingsService.instance.setCustomAccentColor(custom);
+    expect(SettingsService.instance.hasCustomAccent, isTrue);
+    expect(SwiftTheme.accent.toARGB32(), custom.toARGB32());
+
+    await SettingsService.instance.init();
+    expect(SwiftTheme.accent.toARGB32(), custom.toARGB32());
   });
 
   test('ServiceTrackerService tracks done dates, status, snooze & daily alert',
@@ -169,6 +292,7 @@ void main() {
     expect((decoded['topSpeed'] as num).toDouble(), 72.0);
     expect(decoded['duration'], '00:25:00');
     expect((decoded['route'] as List).length, 4);
+    expect((decoded['intermediatePoints'] as List).length, 1);
     expect(FuelService.instance.totalTrackedRideKm, closeTo(10.0, 0.01));
   });
 
@@ -313,5 +437,100 @@ void main() {
 
     expect(find.text('LAVASA TWISTIES'), findsOneWidget);
     expect(find.text('11.00 KM'), findsNothing);
+  });
+
+  testWidgets(
+      'HistoryPage long-press enters selection mode with Archive/Delete and Stack/Combine submenus',
+      (WidgetTester tester) async {
+    File('${docsDir.path}${Platform.pathSeparator}ride_1700003000.json')
+        .writeAsStringSync(jsonEncode({
+      'name': 'Leg 1',
+      'date': '2026-12-20T07:00:00.000',
+      'distance': 5000.0,
+      'topSpeed': 60.0,
+      'duration': '00:10:00',
+      'route': [
+        [18.52, 73.85],
+        [18.53, 73.86],
+      ],
+    }));
+
+    await tester.pumpWidget(const MaterialApp(home: HistoryPage()));
+    for (int i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text('LEG 1').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('LEG 1'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SELECT (1)'), findsOneWidget);
+    expect(find.byTooltip('Selection actions'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Selection actions'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Archive / Delete'), findsOneWidget);
+    expect(find.text('Stack / Combine'), findsOneWidget);
+  });
+
+  testWidgets('FuelDashboard shows Petrol Rate Trend (₹/L) per litre chart',
+      (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await FuelService.instance.addFill(
+        DateTime(2026, 12, 1),
+        5.0,
+        costInr: 500.0,
+      );
+      await FuelService.instance.addFill(
+        DateTime(2026, 12, 10),
+        10.0,
+        costInr: 1050.0,
+      );
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: FuelDashboard(initiallyExpanded: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Petrol Rate Trend (₹/L)'), findsOneWidget);
+    expect(find.text('Fuel Cost Trend (₹)'), findsNothing);
+  });
+
+  testWidgets('RideDetailsPage renders grey icons for intermediatePoints',
+      (WidgetTester tester) async {
+    final mergedRide = {
+      'name': 'Combined Test',
+      'date': '2026-12-21T10:00:00.000',
+      'distance': 10000.0,
+      'topSpeed': 70.0,
+      'duration': '00:20:00',
+      'route': [
+        [18.52, 73.85],
+        [18.53, 73.86],
+        [18.54, 73.87],
+      ],
+      'intermediatePoints': [
+        [18.53, 73.86],
+      ],
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(home: RideDetailsPage(rideData: mergedRide)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.commit), findsOneWidget);
   });
 }

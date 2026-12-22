@@ -105,6 +105,7 @@ class RideMergeService {
     final combinedSpeeds = <double>[];
     final combinedElevations = <double>[];
     final combinedPhotos = <dynamic>[];
+    final intermediatePoints = <List<double>>[];
 
     double totalDistance = 0.0;
     double topSpeed = 0.0;
@@ -115,7 +116,20 @@ class RideMergeService {
     double? minElev;
     double? maxElev;
 
-    for (final r in sorted) {
+    void addIntermediateIfDistinct(LatLng pt) {
+      for (final existing in intermediatePoints) {
+        final d = _distanceCalc.as(
+          LengthUnit.Meter,
+          LatLng(existing[0], existing[1]),
+          pt,
+        );
+        if (d < 30.0) return;
+      }
+      intermediatePoints.add([pt.latitude, pt.longitude]);
+    }
+
+    for (int rIdx = 0; rIdx < sorted.length; rIdx++) {
+      final r = sorted[rIdx];
       totalDistance += _rideDistanceMeters(r);
       final ts = (r['topSpeed'] as num?)?.toDouble() ?? 0.0;
       if (ts > topSpeed) topSpeed = ts;
@@ -126,6 +140,20 @@ class RideMergeService {
         (r['totalElapsedDuration'] ?? r['duration']) as String?,
       );
       elapsedSeconds += totSecs;
+
+      // Preserve any intermediate junction points from previously merged legs.
+      for (final prevMid
+          in RideExportHelper.parseRoutePoints(r['intermediatePoints'])) {
+        addIntermediateIfDistinct(prevMid);
+      }
+
+      final parsedPts = RideExportHelper.parseRoutePoints(r['route']);
+      if (rIdx > 0 && parsedPts.isNotEmpty) {
+        addIntermediateIfDistinct(parsedPts.first);
+      }
+      if (rIdx < sorted.length - 1 && parsedPts.isNotEmpty) {
+        addIntermediateIfDistinct(parsedPts.last);
+      }
 
       if (r['route'] is List) {
         final rawPts = r['route'] as List;
@@ -182,6 +210,8 @@ class RideMergeService {
           formatRideDuration(Duration(seconds: elapsedSeconds)),
       'route': combinedRoute,
       'segmentSpeeds': combinedSpeeds,
+      if (intermediatePoints.isNotEmpty)
+        'intermediatePoints': intermediatePoints,
       if (combinedElevations.isNotEmpty) 'elevations': combinedElevations,
       if (minElev != null) ...{
         'elevationGain': double.parse(elevGain.toStringAsFixed(1)),

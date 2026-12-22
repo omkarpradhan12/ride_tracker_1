@@ -219,11 +219,13 @@ class _FuelDashboardState extends State<FuelDashboard> {
   }
 
   Widget _buildCostChart(List<FuelFill> fills) {
-    final costs = fills.map((f) => f.costInr).toList();
-    if (costs.isEmpty) return const SizedBox.shrink();
+    final validFills =
+        fills.where((f) => f.costPerLiter > 0).toList();
+    if (validFills.isEmpty) return const SizedBox.shrink();
 
-    final maxCost = costs.reduce((a, b) => a > b ? a : b);
-    final minCost = costs.reduce((a, b) => a < b ? a : b);
+    final rates = validFills.map((f) => f.costPerLiter).toList();
+    final maxRate = rates.reduce((a, b) => a > b ? a : b);
+    final minRate = rates.reduce((a, b) => a < b ? a : b);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -237,12 +239,24 @@ class _FuelDashboardState extends State<FuelDashboard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Fuel Cost Trend (₹)",
-                style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+            const Text(
+              "Petrol Rate Trend (₹/L)",
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             const SizedBox(height: 16),
             SizedBox(
               height: 180,
-              child: _buildLineChart(fills, (f) => f.costInr, Colors.cyan, maxCost, minCost),
+              child: _buildLineChart(
+                validFills,
+                (f) => f.costPerLiter,
+                Colors.cyan,
+                maxRate,
+                minRate,
+              ),
             ),
           ],
         ),

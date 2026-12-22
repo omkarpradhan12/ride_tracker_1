@@ -127,6 +127,15 @@ class RideMapWidgets {
         child: Icon(icon, color: Colors.white, size: 16),
       );
 
+  static Widget intermediatePin() => Container(
+        decoration: BoxDecoration(
+          color: Colors.grey.shade700,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white70, width: 1.5),
+        ),
+        child: const Icon(Icons.commit, color: Colors.white70, size: 13),
+      );
+
   static Widget photoMarker(RidePhoto photo) {
     return SizedBox(
       width: 54,

@@ -10,7 +10,13 @@ enum AccentPreset {
   voltMint('Volt Mint', Color(0xFF00E676)),
   royalCobalt('Royal Cobalt', Color(0xFF448AFF)),
   trackViolet('Track Violet', Color(0xFFB388FF)),
-  emberCoral('Ember Coral', Color(0xFFFF6E40));
+  emberCoral('Ember Coral', Color(0xFFFF6E40)),
+  titaniumSilver('Titanium', Color(0xFFB0BEC5)),
+  iceBlue('Ice Blue', Color(0xFF80D8FF)),
+  neonLime('Neon Lime', Color(0xFFC6FF00)),
+  magentaPulse('Magenta', Color(0xFFFF4081)),
+  copperRust('Copper', Color(0xFFFF8A65)),
+  glacierWhite('Glacier White', Color(0xFFFFFFFF));
 
   final String label;
   final Color color;
@@ -46,6 +52,7 @@ class SettingsService extends ChangeNotifier {
   static const String _keyAutoPauseMinutes = 'auto_pause_minutes';
   static const String _keyMapLayerStyle = 'map_layer_style';
   static const String _keyAccentPreset = 'accent_preset';
+  static const String _keyCustomAccentValue = 'custom_accent_value';
   static const String _keyAutoBundleEnabled = 'auto_bundle_commutes_enabled';
   static const String _keyAutoBundleTimeWindow =
       'auto_bundle_commutes_time_window';
@@ -55,6 +62,7 @@ class SettingsService extends ChangeNotifier {
   int _autoPauseMinutes = 10;
   MapLayerStyle _mapLayerStyle = MapLayerStyle.dark;
   AccentPreset _accentPreset = AccentPreset.electricCyan;
+  Color? _customAccentColor;
   bool _autoBundleEnabled = true;
   bool _autoBundleTimeWindow = false;
 
@@ -63,6 +71,8 @@ class SettingsService extends ChangeNotifier {
   int get autoPauseMinutes => _autoPauseMinutes;
   MapLayerStyle get mapLayerStyle => _mapLayerStyle;
   AccentPreset get accentPreset => _accentPreset;
+  Color? get customAccentColor => _customAccentColor;
+  bool get hasCustomAccent => _customAccentColor != null;
   bool get autoBundleEnabled => _autoBundleEnabled;
   bool get autoBundleTimeWindow => _autoBundleTimeWindow;
 
@@ -76,9 +86,11 @@ class SettingsService extends ChangeNotifier {
     _autoPauseMinutes = prefs.getInt(_keyAutoPauseMinutes) ?? 10;
     _mapLayerStyle = MapLayerStyle.fromKey(prefs.getString(_keyMapLayerStyle));
     _accentPreset = AccentPreset.fromKey(prefs.getString(_keyAccentPreset));
+    final customInt = prefs.getInt(_keyCustomAccentValue);
+    _customAccentColor = customInt != null ? Color(customInt) : null;
     _autoBundleEnabled = prefs.getBool(_keyAutoBundleEnabled) ?? true;
     _autoBundleTimeWindow = prefs.getBool(_keyAutoBundleTimeWindow) ?? false;
-    SwiftTheme.setAccent(_accentPreset.color);
+    SwiftTheme.setAccent(_customAccentColor ?? _accentPreset.color);
 
     if (encoded != null) {
       try {
@@ -96,9 +108,19 @@ class SettingsService extends ChangeNotifier {
 
   Future<void> setAccentPreset(AccentPreset preset) async {
     _accentPreset = preset;
+    _customAccentColor = null;
     SwiftTheme.setAccent(preset.color);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyAccentPreset, preset.name);
+    await prefs.remove(_keyCustomAccentValue);
+    notifyListeners();
+  }
+
+  Future<void> setCustomAccentColor(Color color) async {
+    _customAccentColor = color;
+    SwiftTheme.setAccent(color);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_keyCustomAccentValue, color.toARGB32());
     notifyListeners();
   }
 

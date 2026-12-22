@@ -35,6 +35,7 @@ class RideDetailsPage extends StatefulWidget {
 class _RideDetailsPageState extends State<RideDetailsPage> {
   late Map<String, dynamic> _ride;
   late List<LatLng> route;
+  late List<LatLng> _intermediatePoints;
   late List<double> segmentSpeeds;
   late List<double> elevations;
   late List<RidePhoto> photos;
@@ -51,6 +52,8 @@ class _RideDetailsPageState extends State<RideDetailsPage> {
     _ride = Map<String, dynamic>.from(widget.rideData);
 
     route = RideExportHelper.parseRoutePoints(_ride['route']);
+    _intermediatePoints =
+        RideExportHelper.parseRoutePoints(_ride['intermediatePoints']);
 
     segmentSpeeds = [];
     if (_ride['segmentSpeeds'] != null) {
@@ -516,6 +519,14 @@ class _RideDetailsPageState extends State<RideDetailsPage> {
                 ),
                 MarkerLayer(
                   markers: [
+                    ..._intermediatePoints.map(
+                      (pt) => Marker(
+                        point: pt,
+                        width: 22,
+                        height: 22,
+                        child: RideMapWidgets.intermediatePin(),
+                      ),
+                    ),
                     Marker(
                       point: route.first,
                       width: 30,

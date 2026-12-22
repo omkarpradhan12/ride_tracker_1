@@ -380,14 +380,21 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
 
   Widget _buildOverlayMap(int activeIdx) {
     final basePolylines = <Polyline>[];
+    final greyPoints = <LatLng>[];
     List<LatLng> activePoints = const [];
 
     for (int i = 0; i < _runs.length; i++) {
-      final pts = RideExportHelper.parseRoutePoints(_runs[i]['route']);
+      final run = _runs[i];
+      final pts = RideExportHelper.parseRoutePoints(run['route']);
+      greyPoints.addAll(
+        RideExportHelper.parseRoutePoints(run['intermediatePoints']),
+      );
       if (pts.length < 2) continue;
       if (i == activeIdx) {
         activePoints = pts;
       } else {
+        greyPoints.add(pts.first);
+        greyPoints.add(pts.last);
         basePolylines.add(
           Polyline(
             points: pts,
@@ -433,6 +440,14 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
                 if (anchorPts.isNotEmpty)
                   MarkerLayer(
                     markers: [
+                      ...greyPoints.map(
+                        (pt) => Marker(
+                          point: pt,
+                          width: 20,
+                          height: 20,
+                          child: RideMapWidgets.intermediatePin(),
+                        ),
+                      ),
                       Marker(
                         point: anchorPts.first,
                         width: 28,

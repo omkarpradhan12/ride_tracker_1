@@ -400,11 +400,13 @@ class HistoryPageState extends State<HistoryPage> {
           if (isSelectionMode) ...[
             IconButton(
               icon: const Icon(Icons.close),
+              tooltip: 'Cancel selection',
               onPressed: () => setState(() {
                 isSelectionMode = false;
                 selectedRides.clear();
               }),
             ),
+            _buildSelectionContextMenu(),
           ] else if (isArchiveView) ...[
             IconButton(
               icon: const Icon(Icons.close),
@@ -416,39 +418,93 @@ class HistoryPageState extends State<HistoryPage> {
               onPressed: () => reload(archiveView: true),
             ),
           ] else ...[
-            IconButton(
-              icon: Icon(Icons.layers, color: SwiftTheme.accent),
-              tooltip: 'Bundle Similar Commutes',
-              onPressed: _bundleCommutesDialog,
-            ),
-            IconButton(
-              icon: Icon(Icons.checklist_rtl, color: SwiftTheme.accent),
-              tooltip: 'Select Rides to Merge or Archive',
-              onPressed: _startArchiveSelection,
-            ),
-            IconButton(
-              icon: Icon(
-                Icons.summarize_outlined,
-                color: SwiftTheme.accent,
-              ),
-              tooltip: 'Monthly Reports',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => MonthlyReportsPage(
-                      rideDetailsBuilder: (rideData) =>
-                          RideDetailsPage(rideData: rideData),
-                      onRidesRestored: () => reload(),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: SwiftTheme.accent),
+              tooltip: 'Logs Menu',
+              color: SwiftTheme.surfaceElevated,
+              onSelected: (value) {
+                if (value == 'bundle') _bundleCommutesDialog();
+                if (value == 'select') _startArchiveSelection();
+                if (value == 'reports') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => MonthlyReportsPage(
+                        rideDetailsBuilder: (rideData) =>
+                            RideDetailsPage(rideData: rideData),
+                        onRidesRestored: () => reload(),
+                      ),
                     ),
-                  ),
-                );
+                  );
+                }
+                if (value == 'archives') reload(archiveView: true);
               },
-            ),
-            IconButton(
-              icon: Icon(Icons.archive, color: SwiftTheme.accent),
-              tooltip: 'Archives',
-              onPressed: () => reload(archiveView: true),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'bundle',
+                  child: Row(
+                    children: [
+                      Icon(Icons.layers, color: SwiftTheme.accent, size: 18),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Bundle Commutes',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'select',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.checklist_rtl,
+                        color: SwiftTheme.accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Select Rides',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'reports',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.summarize_outlined,
+                        color: SwiftTheme.accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Monthly Reports',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'archives',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.archive_outlined,
+                        color: SwiftTheme.accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Archives',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ],
@@ -473,9 +529,7 @@ class HistoryPageState extends State<HistoryPage> {
                           ),
                         )
                       : ListView.builder(
-                          padding: EdgeInsets.only(
-                            bottom: isSelectionMode ? 96 : 24,
-                          ),
+                          padding: const EdgeInsets.only(bottom: 24),
                           itemCount: visibleIndices.length,
                           itemBuilder: (c, idx) {
                             final realIndex = visibleIndices[idx];
@@ -485,87 +539,122 @@ class HistoryPageState extends State<HistoryPage> {
                 ),
               ],
             ),
-      bottomNavigationBar: isSelectionMode ? _buildSelectionActionBar() : null,
     );
   }
 
-  Widget _buildSelectionActionBar() {
+  Widget _buildSelectionContextMenu() {
+    final hasAny = selectedRides.isNotEmpty;
     final canMerge = selectedRides.length >= 2;
-    final canArchive = selectedRides.isNotEmpty;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-      decoration: const BoxDecoration(
-        color: SwiftTheme.surface,
-        border: Border(top: BorderSide(color: SwiftTheme.borderSubtle)),
+    final menuStyle = MenuStyle(
+      backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor:
-                    canMerge ? SwiftTheme.accent : SwiftTheme.surfaceElevated,
-                foregroundColor: canMerge ? Colors.black : Colors.white38,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+    );
+
+    return MenuAnchor(
+      style: menuStyle,
+      builder: (context, controller, child) {
+        return IconButton(
+          icon: Icon(Icons.more_vert, color: SwiftTheme.accent),
+          tooltip: 'Selection actions',
+          onPressed: () {
+            if (controller.isOpen) {
+              controller.close();
+            } else {
+              controller.open();
+            }
+          },
+        );
+      },
+      menuChildren: [
+        SubmenuButton(
+          style: ButtonStyle(
+            foregroundColor: const WidgetStatePropertyAll(Colors.white),
+            backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
+          ),
+          menuStyle: menuStyle,
+          leadingIcon: Icon(
+            Icons.inventory_2_outlined,
+            color: SwiftTheme.accent,
+            size: 18,
+          ),
+          menuChildren: [
+            MenuItemButton(
+              leadingIcon: Icon(
+                Icons.archive_outlined,
+                color: hasAny ? SwiftTheme.accent : Colors.white24,
+                size: 18,
               ),
-              onPressed: canMerge ? _promptCombineSelected : null,
-              icon: const Icon(Icons.merge_type, size: 18),
-              label: const Text(
-                'COMBINE',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+              onPressed: hasAny ? _confirmArchive : null,
+              child: Text(
+                'Archive Selected',
+                style: TextStyle(
+                  color: hasAny ? Colors.white : Colors.white38,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor:
-                    canMerge ? SwiftTheme.green : SwiftTheme.surfaceElevated,
-                foregroundColor: canMerge ? Colors.black : Colors.white38,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            MenuItemButton(
+              leadingIcon: Icon(
+                Icons.delete_outline,
+                color: hasAny ? Colors.redAccent : Colors.white24,
+                size: 18,
+              ),
+              onPressed: hasAny ? _confirmDeleteSelected : null,
+              child: Text(
+                'Delete Selected',
+                style: TextStyle(
+                  color: hasAny ? Colors.redAccent : Colors.white38,
                 ),
+              ),
+            ),
+          ],
+          child: const Text('Archive / Delete'),
+        ),
+        SubmenuButton(
+          style: ButtonStyle(
+            foregroundColor: const WidgetStatePropertyAll(Colors.white),
+            backgroundColor: WidgetStatePropertyAll(SwiftTheme.surfaceElevated),
+          ),
+          menuStyle: menuStyle,
+          leadingIcon: Icon(
+            Icons.layers_outlined,
+            color: SwiftTheme.accent,
+            size: 18,
+          ),
+          menuChildren: [
+            MenuItemButton(
+              leadingIcon: Icon(
+                Icons.layers,
+                color: canMerge ? SwiftTheme.green : Colors.white24,
+                size: 18,
               ),
               onPressed: canMerge ? _promptSuperimposeSelected : null,
-              icon: const Icon(Icons.layers, size: 18),
-              label: const Text(
-                'STACK',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor:
-                    canArchive ? SwiftTheme.accent : Colors.white24,
-                side: BorderSide(
-                  color: canArchive
-                      ? SwiftTheme.borderAccent
-                      : SwiftTheme.borderSubtle,
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+              child: Text(
+                'Superimpose Stack',
+                style: TextStyle(
+                  color: canMerge ? Colors.white : Colors.white38,
                 ),
               ),
-              onPressed: canArchive ? _confirmArchive : null,
-              icon: const Icon(Icons.archive, size: 18),
-              label: const Text(
-                'ARCHIVE',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+            ),
+            MenuItemButton(
+              leadingIcon: Icon(
+                Icons.merge_type,
+                color: canMerge ? SwiftTheme.accent : Colors.white24,
+                size: 18,
+              ),
+              onPressed: canMerge ? _promptCombineSelected : null,
+              child: Text(
+                'Combine Trip',
+                style: TextStyle(
+                  color: canMerge ? Colors.white : Colors.white38,
+                ),
               ),
             ),
-          ),
-        ],
-      ),
+          ],
+          child: const Text('Stack / Combine'),
+        ),
+      ],
     );
   }
 
@@ -679,6 +768,12 @@ class HistoryPageState extends State<HistoryPage> {
     final notes = (ride['notes'] as String?)?.trim() ?? '';
 
     return GestureDetector(
+      onLongPress: !isViewingArchived && !isSelectionMode
+          ? () => setState(() {
+                isSelectionMode = true;
+                selectedRides.add(index);
+              })
+          : null,
       onTap: isSelectionMode
           ? () => setState(() {
                 if (selectedRides.contains(index)) {
@@ -1208,6 +1303,55 @@ class HistoryPageState extends State<HistoryPage> {
   void _confirmArchive() {
     if (selectedRides.isEmpty) return;
     _showArchiveNameDialog();
+  }
+
+  Future<void> _confirmDeleteSelected() async {
+    final chosen = selectedRides
+        .map((i) => Map<String, dynamic>.from(rides[i] as Map))
+        .toList();
+    if (chosen.isEmpty) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SwiftTheme.surfaceElevated,
+        title: Text(
+          'Delete ${chosen.length} Ride${chosen.length == 1 ? '' : 's'}?',
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'This removes the selected ride files, photos, and their distance entries from fuel mileage.',
+          style: TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(
+                color: Colors.redAccent,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+    for (final ride in chosen) {
+      await RideService.instance.deleteRideAndPhotos(ride);
+    }
+    if (!mounted) return;
+    setState(() {
+      isSelectionMode = false;
+      selectedRides.clear();
+    });
+    reload();
   }
 
   Future<void> _showArchiveNameDialog() async {
