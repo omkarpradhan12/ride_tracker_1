@@ -11,6 +11,7 @@ import '../services/ride_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/gpx_exporter.dart';
+import '../widgets/combine_preview_sheet.dart';
 import 'commute_stack_page.dart';
 import 'monthly_reports_page.dart';
 import 'ride_details_page.dart';
@@ -640,14 +641,14 @@ class HistoryPageState extends State<HistoryPage> {
             MenuItemButton(
               leadingIcon: Icon(
                 Icons.merge_type,
-                color: canMerge ? SwiftTheme.accent : Colors.white24,
+                color: hasAny ? SwiftTheme.accent : Colors.white24,
                 size: 18,
               ),
-              onPressed: canMerge ? _promptCombineSelected : null,
+              onPressed: hasAny ? _promptCombineSelected : null,
               child: Text(
                 'Combine Trip',
                 style: TextStyle(
-                  color: canMerge ? Colors.white : Colors.white38,
+                  color: hasAny ? Colors.white : Colors.white38,
                 ),
               ),
             ),
@@ -1252,24 +1253,49 @@ class HistoryPageState extends State<HistoryPage> {
     final chosen = selectedRides
         .map((i) => Map<String, dynamic>.from(rides[i] as Map))
         .toList();
-    if (chosen.length < 2) return;
+    if (chosen.isEmpty) return;
 
-    final name = await _showRenameDialog(
-      context,
-      'Combine ${chosen.length} Rides',
-      'Combined Trip',
+    final allUnbundled = rides
+        .whereType<Map>()
+        .where((r) => r['type'] != 'commute_stack')
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+
+    final initialKeys = chosen
+        .map((r) => (r['filePath'] ?? r['date'] ?? r['startTime'] ?? '').toString())
+        .toSet();
+
+    final result = await showModalBottomSheet<CombinePreviewResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: SwiftTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => CombinePreviewSheet(
+        allCandidateRides: allUnbundled,
+        initialSelectedPathsOrDates: initialKeys,
+      ),
     );
-    if (name == null || name.isEmpty) return;
 
-    await RideMergeService.instance.mergeRidesSequentially(chosen, name: name);
+    if (result == null || result.rides.length < 2) return;
+
+    await RideMergeService.instance.mergeRidesSequentially(
+      result.rides,
+      name: result.name,
+    );
+    if (!mounted) return;
     setState(() {
       isSelectionMode = false;
       selectedRides.clear();
     });
     reload();
-    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Combined ${chosen.length} rides into "$name"')),
+      SnackBar(
+        content: Text(
+          'Combined ${result.rides.length} rides into "${result.name}"',
+        ),
+      ),
     );
   }
 

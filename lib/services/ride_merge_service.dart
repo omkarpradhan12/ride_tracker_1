@@ -42,6 +42,24 @@ class CommuteBundleResult {
   bool get didBundle => ridesBundled > 0;
 }
 
+class CombinePreviewSummary {
+  final List<List<LatLng>> legRoutes;
+  final List<LatLng> intermediatePoints;
+  final double totalDistanceMeters;
+  final double topSpeedKmH;
+  final String formattedDuration;
+
+  const CombinePreviewSummary({
+    required this.legRoutes,
+    required this.intermediatePoints,
+    required this.totalDistanceMeters,
+    required this.topSpeedKmH,
+    required this.formattedDuration,
+  });
+
+  List<LatLng> get allPoints => [for (final leg in legRoutes) ...leg];
+}
+
 class RideMergeService {
   RideMergeService._();
   static final RideMergeService instance = RideMergeService._();
@@ -88,6 +106,68 @@ class RideMergeService {
 
   static double _rideDistanceMeters(Map<String, dynamic> ride) =>
       ((ride['distance'] ?? ride['totalDistance']) as num?)?.toDouble() ?? 0.0;
+
+  /// Computes a lightweight chronological preview of [selectedRides] without
+  /// touching disk, including per-leg routes and grey junction points.
+  CombinePreviewSummary buildCombinePreview(
+    List<Map<String, dynamic>> selectedRides,
+  ) {
+    if (selectedRides.isEmpty) {
+      return const CombinePreviewSummary(
+        legRoutes: [],
+        intermediatePoints: [],
+        totalDistanceMeters: 0.0,
+        topSpeedKmH: 0.0,
+        formattedDuration: '00:00:00',
+      );
+    }
+
+    final sorted = List<Map<String, dynamic>>.from(selectedRides)
+      ..sort((a, b) => _rideStartTime(a).compareTo(_rideStartTime(b)));
+
+    final legRoutes = <List<LatLng>>[];
+    final intermediatePts = <LatLng>[];
+    double totalDistance = 0.0;
+    double topSpeed = 0.0;
+    int movingSeconds = 0;
+
+    void addIntermediateIfDistinct(LatLng pt) {
+      for (final existing in intermediatePts) {
+        if (_distanceCalc.as(LengthUnit.Meter, existing, pt) < 30.0) return;
+      }
+      intermediatePts.add(pt);
+    }
+
+    for (int i = 0; i < sorted.length; i++) {
+      final r = sorted[i];
+      totalDistance += _rideDistanceMeters(r);
+      final ts = (r['topSpeed'] as num?)?.toDouble() ?? 0.0;
+      if (ts > topSpeed) topSpeed = ts;
+      movingSeconds += _parseDurationSeconds(r['duration'] as String?);
+
+      for (final prevMid
+          in RideExportHelper.parseRoutePoints(r['intermediatePoints'])) {
+        addIntermediateIfDistinct(prevMid);
+      }
+
+      final pts = RideExportHelper.parseRoutePoints(r['route']);
+      if (pts.isNotEmpty) {
+        legRoutes.add(pts);
+        if (sorted.length > 1) {
+          if (i > 0) addIntermediateIfDistinct(pts.first);
+          if (i < sorted.length - 1) addIntermediateIfDistinct(pts.last);
+        }
+      }
+    }
+
+    return CombinePreviewSummary(
+      legRoutes: legRoutes,
+      intermediatePoints: intermediatePts,
+      totalDistanceMeters: totalDistance,
+      topSpeedKmH: topSpeed,
+      formattedDuration: formatRideDuration(Duration(seconds: movingSeconds)),
+    );
+  }
 
   /// Sequentially merges [selectedRides] into a single chronological trip file,
   /// updating `mileage_data.json` while keeping photo files intact.

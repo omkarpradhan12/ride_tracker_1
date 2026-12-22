@@ -14,6 +14,7 @@ import 'package:ride_tracker_1/pages/fuel_dashboard.dart';
 import 'package:ride_tracker_1/pages/garage_page.dart';
 import 'package:ride_tracker_1/pages/history_page.dart';
 import 'package:ride_tracker_1/pages/ride_details_page.dart';
+import 'package:ride_tracker_1/widgets/combine_preview_sheet.dart';
 import 'package:ride_tracker_1/services/fuel_service.dart';
 import 'package:ride_tracker_1/services/ride_merge_service.dart';
 import 'package:ride_tracker_1/services/ride_service.dart';
@@ -632,5 +633,90 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('SUPERIMPOSED RUNS (3)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'HistoryPage Combine Trip opens live Combine Route Preview and updates totals as legs are toggled',
+      (WidgetTester tester) async {
+    File('${docsDir.path}${Platform.pathSeparator}ride_1700010100.json')
+        .writeAsStringSync(jsonEncode({
+      'name': 'Leg 1',
+      'date': '2026-12-22T08:00:00.000',
+      'distance': 4000.0,
+      'topSpeed': 55.0,
+      'duration': '00:10:00',
+      'route': [
+        [18.5200, 73.8500],
+        [18.5300, 73.8600],
+      ],
+    }));
+    File('${docsDir.path}${Platform.pathSeparator}ride_1700010200.json')
+        .writeAsStringSync(jsonEncode({
+      'name': 'Leg 2',
+      'date': '2026-12-22T08:25:00.000',
+      'distance': 7000.0,
+      'topSpeed': 74.0,
+      'duration': '00:15:00',
+      'route': [
+        [18.5300, 73.8600],
+        [18.5500, 73.8800],
+      ],
+    }));
+
+    await tester.pumpWidget(const MaterialApp(home: HistoryPage()));
+    for (int i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text('LEG 1').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('LEG 1'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Selection actions'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Stack / Combine'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Combine Trip'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('COMBINE ROUTE PREVIEW'), findsOneWidget);
+    expect(find.text('SELECT AT LEAST 2 RIDES'), findsOneWidget);
+    expect(find.text('4.00 km'), findsOneWidget);
+
+    // Check second leg inside preview sheet -> updates totals & enables combine
+    final leg2InSheet = find.descendant(
+      of: find.byType(CombinePreviewSheet),
+      matching: find.text('LEG 2'),
+    );
+    await tester.ensureVisible(leg2InSheet);
+    await tester.tap(leg2InSheet);
+    await tester.pumpAndSettle();
+
+    expect(find.text('11.00 km'), findsOneWidget);
+    expect(find.text('00:25:00'), findsOneWidget);
+    expect(find.byIcon(Icons.commit), findsOneWidget);
+    expect(find.text('COMBINE (2 LEGS)'), findsOneWidget);
+
+    await tester.runAsync(() => tester.tap(find.text('COMBINE (2 LEGS)')));
+    for (int i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text('COMBINED TRIP').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('COMBINED TRIP'), findsOneWidget);
+    final afterRides = await tester.runAsync(
+      () => RideService.instance.loadAllRides(),
+    );
+    expect(afterRides!.length, 1);
   });
 }
