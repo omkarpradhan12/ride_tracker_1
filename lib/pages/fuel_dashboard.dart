@@ -1,18 +1,27 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'dart:ui' as ui;
 import '../services/fuel_service.dart';
 import '../models/fuel_fill.dart';
+import '../theme/app_theme.dart';
 
 class FuelDashboard extends StatefulWidget {
-  const FuelDashboard({super.key});
+  final bool initiallyExpanded;
+  const FuelDashboard({super.key, this.initiallyExpanded = false});
 
   @override
   State<FuelDashboard> createState() => _FuelDashboardState();
 }
 
 class _FuelDashboardState extends State<FuelDashboard> {
-  bool _expanded = false;
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,40 +33,22 @@ class _FuelDashboardState extends State<FuelDashboard> {
 
         return Column(
           children: [
-            const SizedBox(height: 20),
             _buildCollapseHeader(service, fills),
-            if (service.isLoading || fills.isEmpty)
-              SizedBox(
-                height: 260,
-                child: Center(
-                  child: fills.isEmpty
-                      ? const Text("No fuel data available", style: TextStyle(color: Colors.white54))
-                      : const CircularProgressIndicator(color: Colors.orangeAccent),
-                ),
+            if (service.isLoading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: CircularProgressIndicator(color: SwiftTheme.accent),
               )
-            else if (_expanded)
-              SizedBox(
-                height: MediaQuery.of(context).size.height * 0.65,
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.only(bottom: 24),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 20),
-                      _buildStatsGrid(service),
-                      const SizedBox(height: 24),
-                      _buildMileageChart(fills),
-                      const SizedBox(height: 24),
-                      _buildCostChart(fills),
-                      const SizedBox(height: 24),
-                      _buildEfficiencyMetrics(fills),
-                      const SizedBox(height: 24),
-                    ],
-                  ),
-                ),
-              )
-            else
-              const SizedBox(height: 20),
+            else if (_expanded && fills.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _buildStatsGrid(service),
+              const SizedBox(height: 16),
+              _buildMileageChart(fills),
+              const SizedBox(height: 16),
+              _buildCostChart(fills),
+              const SizedBox(height: 16),
+              _buildEfficiencyMetrics(fills),
+            ],
           ],
         );
       },
@@ -108,7 +99,7 @@ class _FuelDashboardState extends State<FuelDashboard> {
               ),
               Icon(
                 _expanded ? Icons.expand_less : Icons.expand_more,
-                color: Colors.orangeAccent,
+                color: SwiftTheme.accent,
               ),
             ],
           ),
@@ -130,7 +121,7 @@ class _FuelDashboardState extends State<FuelDashboard> {
               Text(value,
                   style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
               const SizedBox(width: 4),
-              Text(unit, style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+              Text(unit, style: TextStyle(color: SwiftTheme.accent, fontSize: 12)),
             ],
           ),
         ],
@@ -154,14 +145,16 @@ class _FuelDashboardState extends State<FuelDashboard> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _statCard("AVG MILEAGE", "${service.averageMileage.toStringAsFixed(1)} KM/L", Colors.greenAccent),
+                const SizedBox(width: 12),
                 _statCard("TOTAL COST", "₹${service.totalCostInr.toStringAsFixed(0)}", Colors.cyan),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _statCard("KM/RUPEE", service.averageKmPerRupee.toStringAsFixed(2), Colors.purpleAccent),
+                const SizedBox(width: 12),
                 _statCard("COST/100KM", "₹${service.averageCostPer100Km.toStringAsFixed(0)}", Colors.amberAccent),
               ],
             ),
@@ -320,19 +313,20 @@ class _FuelDashboardState extends State<FuelDashboard> {
     );
   }
 
-  Widget _buildLineChart(List<FuelFill> fills, Function(FuelFill) getValue, Color lineColor, double maxValue,
+  Widget _buildLineChart(List<FuelFill> fills, double Function(FuelFill) getValue, Color lineColor, double maxValue,
       double minValue) {
     if (fills.length < 2) {
-      return Center(
+      return const Center(
         child: Text("Need at least 2 entries", style: TextStyle(color: Colors.white54)),
       );
     }
 
-    final padding = (maxValue - minValue) * 0.1; // 10% padding
+    final span = maxValue - minValue;
+    final padding = span > 0 ? span * 0.1 : (maxValue == 0 ? 1.0 : maxValue.abs() * 0.1);
 
     return CustomPaint(
       painter: LineChartPainter(
-        values: fills.map((f) => getValue(f)).toList().cast<double>(),
+        values: fills.map(getValue).toList(),
         labels: fills.map((f) => DateFormat('MMM d').format(f.date)).toList(),
         lineColor: lineColor,
         minValue: minValue - padding,
@@ -399,10 +393,13 @@ class LineChartPainter extends CustomPainter {
     // Calculate points
     final points = <Offset>[];
     final range = maxValue - minValue;
+    final safeRange = range > 0 ? range : 1.0;
 
     for (int i = 0; i < values.length; i++) {
-      final x = padding + (graphWidth / (values.length - 1)) * i;
-      final normalizedY = (values[i] - minValue) / range;
+      final x = values.length > 1
+          ? padding + (graphWidth / (values.length - 1)) * i
+          : padding + graphWidth / 2;
+      final normalizedY = (values[i] - minValue) / safeRange;
       final y = padding + graphHeight - (graphHeight * normalizedY);
       points.add(Offset(x, y));
     }
@@ -418,15 +415,17 @@ class LineChartPainter extends CustomPainter {
     }
 
     // Draw labels (every nth label to avoid crowding)
-    final labelStep = (values.length / 4).ceil();
+    final labelStep = (values.length / 4).ceil().clamp(1, values.length);
     for (int i = 0; i < values.length; i += labelStep) {
-      final x = padding + (graphWidth / (values.length - 1)) * i;
+      final x = values.length > 1
+          ? padding + (graphWidth / (values.length - 1)) * i
+          : padding + graphWidth / 2;
       textPainter(labels[i], Offset(x - 15, size.height - 20));
     }
 
     // Draw value labels on Y axis
     for (int i = 0; i <= 4; i++) {
-      final value = minValue + (range / 4) * i;
+      final value = minValue + (safeRange / 4) * i;
       final y = padding + (graphHeight / 4) * (4 - i);
       final label = value.toStringAsFixed(1);
       textPainter(label, Offset(5, y - 8));
@@ -434,5 +433,11 @@ class LineChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(LineChartPainter oldDelegate) => false;
+  bool shouldRepaint(LineChartPainter oldDelegate) {
+    return !listEquals(oldDelegate.values, values) ||
+        !listEquals(oldDelegate.labels, labels) ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.minValue != minValue ||
+        oldDelegate.maxValue != maxValue;
+  }
 }

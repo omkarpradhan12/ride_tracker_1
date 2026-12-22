@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'fuel_service.dart';
+import 'service_tracker_service.dart';
 
 class RideService extends ChangeNotifier {
   static final RideService instance = RideService._();
@@ -81,7 +83,12 @@ class RideService extends ChangeNotifier {
   }
 
   /// Delete a ride JSON file and any local photo files referenced by it.
-  Future<void> deleteRideAndPhotos(Map<String, dynamic> ride) async {
+  /// Set [removeMileageRecord] to false when deleting after monthly export so
+  /// historical fuel mileage stays intact in `mileage_data.json`.
+  Future<void> deleteRideAndPhotos(
+    Map<String, dynamic> ride, {
+    bool removeMileageRecord = true,
+  }) async {
     final filePath = ride['filePath'] as String?;
     if (filePath != null) {
       final file = File(filePath);
@@ -105,9 +112,14 @@ class RideService extends ChangeNotifier {
         }
       }
     }
+
+    if (removeMileageRecord) {
+      await FuelService.instance.removeRideFromMileageIndex(ride);
+    }
   }
 
-  Future<Directory?> _resolveBackupDirectory() async {
+  /// Resolves the shared Downloads directory (falling back to app documents).
+  Future<Directory?> resolveExportDirectory() async {
     if (Platform.isAndroid) {
       final androidDownloads = Directory('/storage/emulated/0/Download');
       if (await androidDownloads.exists()) {
@@ -123,7 +135,7 @@ class RideService extends ChangeNotifier {
     return getApplicationDocumentsDirectory();
   }
 
-  /// Create a backup of rides, archives, and fuel logs to Downloads (or app docs fallback).
+  /// Create a backup of rides, archives, fuel logs, and mileage ledger to Downloads (or app docs fallback).
   Future<String> createBackup() async {
     _isLoading = true;
     _lastBackupStatus = 'Creating backup...';
@@ -152,12 +164,56 @@ class RideService extends ChangeNotifier {
         } catch (_) {}
       }
 
-      if (rides.isEmpty && archives.isEmpty && fuelFills.isEmpty) {
+      final mileageFile =
+          File('${appDir.path}${Platform.pathSeparator}mileage_data.json');
+      Map<String, dynamic>? mileageData;
+      if (await mileageFile.exists()) {
+        try {
+          final decodedMileage = jsonDecode(await mileageFile.readAsString());
+          if (decodedMileage is Map<String, dynamic>) {
+            mileageData = decodedMileage;
+          }
+        } catch (_) {}
+      }
+
+      final serviceFile =
+          File('${appDir.path}${Platform.pathSeparator}service_data.json');
+      Map<String, dynamic>? serviceData;
+      if (await serviceFile.exists()) {
+        try {
+          final decodedService = jsonDecode(await serviceFile.readAsString());
+          if (decodedService is Map<String, dynamic>) {
+            serviceData = decodedService;
+          }
+        } catch (_) {}
+      }
+
+      final commuteFiles = appDir
+          .listSync()
+          .whereType<File>()
+          .where((f) {
+            final name = _baseName(f.path);
+            return name.startsWith('commute_') && name.endsWith('.json');
+          })
+          .toList();
+      final commuteStacks = <String, dynamic>{};
+      for (final f in commuteFiles) {
+        try {
+          commuteStacks[_baseName(f.path)] = jsonDecode(await f.readAsString());
+        } catch (_) {}
+      }
+
+      if (rides.isEmpty &&
+          archives.isEmpty &&
+          fuelFills.isEmpty &&
+          mileageData == null &&
+          serviceData == null &&
+          commuteStacks.isEmpty) {
         _lastBackupStatus = 'No rides or fuel logs to backup';
         return _lastBackupStatus;
       }
 
-      final backupDir = await _resolveBackupDirectory();
+      final backupDir = await resolveExportDirectory();
       if (backupDir == null || !await backupDir.exists()) {
         _lastBackupStatus = 'Backup folder not found';
         return _lastBackupStatus;
@@ -175,6 +231,9 @@ class RideService extends ChangeNotifier {
         'rides': rides,
         if (archives.isNotEmpty) 'archives': archives,
         if (fuelFills.isNotEmpty) 'fuel_fills': fuelFills,
+        if (mileageData != null) 'mileage_data': mileageData,
+        if (serviceData != null) 'service_data': serviceData,
+        if (commuteStacks.isNotEmpty) 'commute_stacks': commuteStacks,
       });
 
       await backupFile.writeAsString(backupData);
@@ -193,7 +252,7 @@ class RideService extends ChangeNotifier {
     return _lastBackupStatus;
   }
 
-  /// Restore rides, archives, and fuel logs from a backup file.
+  /// Restore rides, archives, fuel logs, and mileage ledger from a backup file.
   Future<String> restoreFromBackup(File backupFile) async {
     _isLoading = true;
     _lastBackupStatus = 'Restoring backup...';
@@ -207,8 +266,17 @@ class RideService extends ChangeNotifier {
       final rides = backupData['rides'] as List<dynamic>? ?? [];
       final archives = backupData['archives'] as Map<String, dynamic>? ?? {};
       final fuelFills = backupData['fuel_fills'] as List<dynamic>? ?? [];
+      final mileageData = backupData['mileage_data'] as Map<String, dynamic>?;
+      final serviceData = backupData['service_data'] as Map<String, dynamic>?;
+      final commuteStacks =
+          backupData['commute_stacks'] as Map<String, dynamic>? ?? {};
 
-      if (rides.isEmpty && archives.isEmpty && fuelFills.isEmpty) {
+      if (rides.isEmpty &&
+          archives.isEmpty &&
+          fuelFills.isEmpty &&
+          mileageData == null &&
+          serviceData == null &&
+          commuteStacks.isEmpty) {
         _lastBackupStatus = 'No data found in backup file';
         return _lastBackupStatus;
       }
@@ -247,16 +315,97 @@ class RideService extends ChangeNotifier {
         }
       }
 
+      int restoredFills = 0;
       if (fuelFills.isNotEmpty) {
         final fuelFile =
             File('${appDir.path}${Platform.pathSeparator}fuel_data.json');
-        if (!await fuelFile.exists()) {
-          await fuelFile.writeAsString(jsonEncode(fuelFills));
+        final List<Map<String, dynamic>> mergedFills = [];
+        final existingIds = <String>{};
+
+        if (await fuelFile.exists()) {
+          try {
+            final existing = jsonDecode(await fuelFile.readAsString());
+            if (existing is List) {
+              for (final item in existing) {
+                if (item is Map) {
+                  final map = Map<String, dynamic>.from(item);
+                  final id = map['id']?.toString();
+                  if (id != null) existingIds.add(id);
+                  mergedFills.add(map);
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        for (final item in fuelFills) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final id = map['id']?.toString();
+          if (id == null || !existingIds.contains(id)) {
+            if (id != null) existingIds.add(id);
+            mergedFills.add(map);
+            restoredFills++;
+          }
+        }
+
+        if (mergedFills.isNotEmpty) {
+          await fuelFile.writeAsString(jsonEncode(mergedFills));
         }
       }
 
+      if (mileageData != null) {
+        final mileageFile =
+            File('${appDir.path}${Platform.pathSeparator}mileage_data.json');
+        if (!await mileageFile.exists()) {
+          await mileageFile.writeAsString(jsonEncode(mileageData));
+        } else {
+          try {
+            final existing = jsonDecode(await mileageFile.readAsString());
+            if (existing is Map<String, dynamic>) {
+              final existingDistances =
+                  (existing['rideDistances'] as List?) ?? <dynamic>[];
+              final incomingDistances =
+                  (mileageData['rideDistances'] as List?) ?? <dynamic>[];
+              final combined = <String, dynamic>{};
+              for (final entry in [...existingDistances, ...incomingDistances]) {
+                if (entry is Map) {
+                  final d = entry['date']?.toString();
+                  final dist = (entry['distance'] as num?)?.toDouble();
+                  if (d != null && dist != null) {
+                    combined['${d}_${dist.toStringAsFixed(3)}'] = {
+                      'date': d,
+                      'distance': dist,
+                    };
+                  }
+                }
+              }
+              existing['rideDistances'] = combined.values.toList();
+              await mileageFile.writeAsString(jsonEncode(existing));
+            }
+          } catch (_) {}
+        }
+      }
+
+      for (final entry in commuteStacks.entries) {
+        final safeName = _baseName(entry.key);
+        if (!safeName.startsWith('commute_') || !safeName.endsWith('.json')) {
+          continue;
+        }
+        final target = File('${appDir.path}${Platform.pathSeparator}$safeName');
+        if (!await target.exists()) {
+          await target.writeAsString(jsonEncode(entry.value));
+        }
+      }
+
+      if (serviceData != null) {
+        await ServiceTrackerService.instance.importFromMap(serviceData);
+      }
+
+      await FuelService.instance.loadFills();
+
       _lastBackupStatus =
-          'Restored $restoredCount rides and $restoredArchives archives from backup';
+          'Restored $restoredCount rides, $restoredArchives archives, and $restoredFills fuel fills';
       debugPrint('✅ Restoration complete: $_lastBackupStatus');
     } catch (e) {
       _lastBackupStatus = 'Restore failed: $e';
@@ -272,7 +421,7 @@ class RideService extends ChangeNotifier {
   /// List available backup files in Downloads (or fallback directory).
   Future<List<File>> getAvailableBackupFiles() async {
     try {
-      final backupDir = await _resolveBackupDirectory();
+      final backupDir = await resolveExportDirectory();
       if (backupDir == null || !await backupDir.exists()) {
         return [];
       }

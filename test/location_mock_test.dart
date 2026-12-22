@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geolocator_platform_interface/geolocator_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:ride_tracker_1/main.dart';
+import 'package:ride_tracker_1/services/settings_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class MockGeolocator extends GeolocatorPlatform with MockPlatformInterfaceMixin {
   final StreamController<Position> _positionStreamController = StreamController<Position>.broadcast();
@@ -18,6 +21,22 @@ class MockGeolocator extends GeolocatorPlatform with MockPlatformInterfaceMixin 
 
   @override
   Future<LocationPermission> requestPermission() async => LocationPermission.always;
+
+  @override
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) async {
+    return Position(
+      longitude: 73.8567,
+      latitude: 18.5204,
+      timestamp: DateTime.now(),
+      accuracy: 1.0,
+      altitude: 0.0,
+      altitudeAccuracy: 0.0,
+      heading: 0.0,
+      headingAccuracy: 0.0,
+      speed: 0.0,
+      speedAccuracy: 0.0,
+    );
+  }
 
   @override
   Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
@@ -39,8 +58,29 @@ class MockPathProvider extends PathProviderPlatform with MockPlatformInterfaceMi
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   
-  setUpAll(() {
+  setUpAll(() async {
     HttpOverrides.global = null;
+    SharedPreferences.setMockInitialValues({});
+    await SettingsService.instance.init();
+
+    const permissionChannel =
+        MethodChannel('flutter.baseflow.com/permissions/methods');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(permissionChannel, (call) async {
+      if (call.method == 'requestPermissions') {
+        final perms = call.arguments as List<dynamic>? ?? [];
+        return {for (final p in perms) p: 1};
+      }
+      if (call.method == 'checkPermissionStatus') {
+        return 1;
+      }
+      return null;
+    });
+
+    const notifChannel =
+        MethodChannel('dexterous.com/flutter/local_notifications');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(notifChannel, (_) async => null);
   });
 
   testWidgets('Ride Tracking logs and path creation test', (WidgetTester tester) async {
@@ -66,8 +106,8 @@ void main() {
     await tester.tap(find.text("START NEW RIDE"));
     await tester.pump();
 
-    // Verify button turned to "FINISH SESSION"
-    expect(find.text("FINISH SESSION"), findsOneWidget);
+    // Verify button turned to "FINISH"
+    expect(find.text("FINISH"), findsOneWidget);
 
     // Mock first position
     mockGeo.yieldPosition(Position(
@@ -106,13 +146,17 @@ void main() {
     expect(find.text('54.0'), findsOneWidget);
 
     // Stop ride to trigger file save
-    await tester.tap(find.text("FINISH SESSION"));
-    for (int i = 0; i < 50; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => tester.tap(find.text("FINISH")));
+    for (int i = 0; i < 60; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
       if (find.text("START NEW RIDE").evaluate().isNotEmpty) {
         break;
       }
     }
+    await tester.pumpAndSettle();
 
     // Verify it backed to START NEW RIDE
     expect(find.text("START NEW RIDE"), findsOneWidget);
@@ -123,18 +167,26 @@ void main() {
     expect(files.isNotEmpty, isTrue);
     
     var lastFile = File(files.last.path);
-    var content = jsonDecode(await lastFile.readAsString());
-    
+    var content = jsonDecode(lastFile.readAsStringSync());
+
     // Top speed should be 15.0 * 3.6 = 54.0
     expect(content['topSpeed'], 54.0);
     // Distance should be greater than 0
     expect(content['distance'], greaterThan(0));
-    
+
     // Clean up
-    for(var f in files) {
+    for (var f in files) {
       if (f is File) {
-         await f.delete();
+        f.deleteSync();
       }
+    }
+    final mileageFile = File('./mileage_data.json');
+    if (mileageFile.existsSync()) {
+      mileageFile.deleteSync();
+    }
+    final fuelFile = File('./fuel_data.json');
+    if (fuelFile.existsSync()) {
+      fuelFile.deleteSync();
     }
   });
 }

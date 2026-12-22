@@ -8,16 +8,26 @@ class FuelService extends ChangeNotifier {
   static final FuelService instance = FuelService._();
   FuelService._();
 
+  static const String _fuelFileName = 'fuel_data.json';
+  static const String _mileageFileName = 'mileage_data.json';
+
   List<FuelFill> _fills = [];
   List<FuelFill> get fills => List.unmodifiable(_fills);
+
+  /// Persistent ride distance ledger keyed by ``<isoDate>_<distanceMeters>``
+  /// so mileage remains accurate even after monthly ride files are exported
+  /// and removed from the app.
+  final Map<String, Map<String, dynamic>> _rideDistances = {};
 
   bool _isLoading = false;
   bool get isLoading => _isLoading;
 
   double get averageMileage {
-    final validFills = _fills.where((f) => f.mileage != null && f.mileage! > 0).toList();
+    final validFills =
+        _fills.where((f) => f.mileage != null && f.mileage! > 0).toList();
     if (validFills.isEmpty) return 0.0;
-    return validFills.map((f) => f.mileage!).reduce((a, b) => a + b) / validFills.length;
+    return validFills.map((f) => f.mileage!).reduce((a, b) => a + b) /
+        validFills.length;
   }
 
   double get totalFuel => _fills.fold(0.0, (sum, f) => sum + f.liters);
@@ -25,27 +35,40 @@ class FuelService extends ChangeNotifier {
   double get totalCostInr => _fills.fold(0.0, (sum, f) => sum + f.costInr);
 
   double get averageCostPerLiter {
-    if (_fills.isEmpty) return 0.0;
+    if (_fills.isEmpty || totalFuel <= 0) return 0.0;
     return totalCostInr / totalFuel;
   }
 
   /// Average km per rupee (fuel efficiency in distance per cost)
   double get averageKmPerRupee {
-    final validFills = _fills.where((f) => f.kmPerRupee != null && f.kmPerRupee! > 0).toList();
+    final validFills =
+        _fills.where((f) => f.kmPerRupee != null && f.kmPerRupee! > 0).toList();
     if (validFills.isEmpty) return 0.0;
-    return validFills.map((f) => f.kmPerRupee!).reduce((a, b) => a + b) / validFills.length;
+    return validFills.map((f) => f.kmPerRupee!).reduce((a, b) => a + b) /
+        validFills.length;
   }
 
   /// Average cost per 100 km
   double get averageCostPer100Km {
-    final validFills = _fills.where((f) => f.costPer100Km != null && f.costPer100Km! > 0).toList();
+    final validFills = _fills
+        .where((f) => f.costPer100Km != null && f.costPer100Km! > 0)
+        .toList();
     if (validFills.isEmpty) return 0.0;
-    return validFills.map((f) => f.costPer100Km!).reduce((a, b) => a + b) / validFills.length;
+    return validFills.map((f) => f.costPer100Km!).reduce((a, b) => a + b) /
+        validFills.length;
   }
 
   FuelFill? get latestFill => _fills.isNotEmpty ? _fills.first : null;
 
-  double get latestDistanceSinceFillKm => latestFill?.distanceSinceFillKm ?? 0.0;
+  double get latestDistanceSinceFillKm =>
+      latestFill?.distanceSinceFillKm ?? 0.0;
+
+  double get totalTrackedRideKm =>
+      _rideDistances.values.fold<double>(
+        0.0,
+        (sum, e) => sum + ((e['distance'] as num?)?.toDouble() ?? 0.0),
+      ) /
+      1000.0;
 
   /// Get last N fuel fills (sorted by date descending)
   List<FuelFill> getLastNFills(int n) {
@@ -54,12 +77,49 @@ class FuelService extends ChangeNotifier {
 
   /// Get cost trend over time (sorted by date ascending for charting)
   List<FuelFill> getCostTrendData() {
-    final sorted = List<FuelFill>.from(_fills)..sort((a, b) => a.date.compareTo(b.date));
+    final sorted = List<FuelFill>.from(_fills)
+      ..sort((a, b) => a.date.compareTo(b.date));
     return sorted;
+  }
+
+  /// Returns fills belonging to a specific calendar month, sorted newest-first.
+  List<FuelFill> getFillsForMonth(int year, int month) {
+    return _fills
+        .where((f) => f.date.year == year && f.date.month == month)
+        .toList();
+  }
+
+  /// Returns a serializable fuel/mileage summary for a specific month.
+  Map<String, dynamic> getMonthlyFuelSummary(int year, int month) {
+    final monthFills = getFillsForMonth(year, month);
+    final liters = monthFills.fold(0.0, (sum, f) => sum + f.liters);
+    final cost = monthFills.fold(0.0, (sum, f) => sum + f.costInr);
+    final validMileages = monthFills
+        .where((f) => f.mileage != null && f.mileage! > 0)
+        .map((f) => f.mileage!)
+        .toList();
+    final avgMonthMileage = validMileages.isEmpty
+        ? 0.0
+        : validMileages.reduce((a, b) => a + b) / validMileages.length;
+
+    return {
+      'fillCount': monthFills.length,
+      'totalFuelLiters': double.parse(liters.toStringAsFixed(2)),
+      'totalFuelCostInr': double.parse(cost.toStringAsFixed(2)),
+      'averageMileageKmL': double.parse(avgMonthMileage.toStringAsFixed(2)),
+    };
   }
 
   Future<void> init() async {
     await loadFills();
+  }
+
+  static String? _rideKey(Map<String, dynamic> ride) {
+    final rawDate = (ride['date'] ?? ride['startTime']) as String?;
+    final rawDist = (ride['distance'] ?? ride['totalDistance']) as num?;
+    if (rawDate == null || rawDist == null) return null;
+    if (DateTime.tryParse(rawDate) == null) return null;
+    return '${rawDate}_${rawDist.toDouble().toStringAsFixed(3)}';
   }
 
   Future<void> loadFills() async {
@@ -67,13 +127,19 @@ class FuelService extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/fuel_data.json');
-      if (await file.exists()) {
-        final content = await file.readAsString();
+      final fuelFile =
+          File('${dir.path}${Platform.pathSeparator}$_fuelFileName');
+      if (await fuelFile.exists()) {
+        final content = await fuelFile.readAsString();
         final List<dynamic> decoded = jsonDecode(content);
         _fills = decoded.map((item) => FuelFill.fromJson(item)).toList();
         _fills.sort((a, b) => b.date.compareTo(a.date));
+      } else {
+        _fills = [];
       }
+
+      await _loadMileageLedger(dir);
+      await _syncRideDistancesFromDisk(dir);
       await calculateAllMileage();
     } catch (e) {
       debugPrint('❌ Error loading fuel data: $e');
@@ -83,10 +149,75 @@ class FuelService extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadMileageLedger(Directory dir) async {
+    _rideDistances.clear();
+    final mileageFile =
+        File('${dir.path}${Platform.pathSeparator}$_mileageFileName');
+    if (!await mileageFile.exists()) return;
+    try {
+      final decoded = jsonDecode(await mileageFile.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        final rawEntries = decoded['rideDistances'];
+        if (rawEntries is List) {
+          for (final entry in rawEntries) {
+            if (entry is Map) {
+              final map = Map<String, dynamic>.from(entry);
+              final key = _rideKey(map);
+              if (key != null) {
+                _rideDistances[key] = {
+                  'date': (map['date'] ?? map['startTime']) as String,
+                  'distance':
+                      ((map['distance'] ?? map['totalDistance']) as num)
+                          .toDouble(),
+                };
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Error reading mileage ledger: $e');
+    }
+  }
+
+  Future<void> _saveMileageLedger() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final mileageFile =
+          File('${dir.path}${Platform.pathSeparator}$_mileageFileName');
+
+      final sortedDistances = _rideDistances.values.toList()
+        ..sort((a, b) =>
+            (a['date'] as String).compareTo(b['date'] as String));
+
+      final payload = {
+        'updatedAt': DateTime.now().toIso8601String(),
+        'lifetime': {
+          'averageMileageKmL':
+              double.parse(averageMileage.toStringAsFixed(2)),
+          'averageKmPerRupee':
+              double.parse(averageKmPerRupee.toStringAsFixed(3)),
+          'averageCostPer100Km':
+              double.parse(averageCostPer100Km.toStringAsFixed(2)),
+          'totalFuelLiters': double.parse(totalFuel.toStringAsFixed(2)),
+          'totalCostInr': double.parse(totalCostInr.toStringAsFixed(2)),
+          'fillCount': _fills.length,
+          'trackedRideCount': sortedDistances.length,
+        },
+        'fillsSummary': _fills.map((f) => f.toJson()).toList(),
+        'rideDistances': sortedDistances,
+      };
+
+      await mileageFile.writeAsString(jsonEncode(payload));
+    } catch (e) {
+      debugPrint('❌ Error saving mileage ledger: $e');
+    }
+  }
+
   Future<void> saveFills() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/fuel_data.json');
+      final file = File('${dir.path}${Platform.pathSeparator}$_fuelFileName');
       final content = jsonEncode(_fills.map((f) => f.toJson()).toList());
       await file.writeAsString(content);
     } catch (e) {
@@ -94,12 +225,20 @@ class FuelService extends ChangeNotifier {
     }
   }
 
-  Future<void> addFill(DateTime date, double liters, {double costInr = 0.0}) async {
+  Future<void> addFill(
+    DateTime date,
+    double liters, {
+    double costInr = 0.0,
+    double? manualDistanceKm,
+    double? odometerKm,
+  }) async {
     final newFill = FuelFill(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: '${DateTime.now().microsecondsSinceEpoch}_${_fills.length}',
       date: date,
       liters: liters,
       costInr: costInr,
+      manualDistanceKm: manualDistanceKm,
+      odometerKm: odometerKm,
     );
     _fills.add(newFill);
     _fills.sort((a, b) => b.date.compareTo(a.date));
@@ -115,10 +254,27 @@ class FuelService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> editFill(String id, DateTime date, double liters, double costInr) async {
+  Future<void> editFill(
+    String id,
+    DateTime date,
+    double liters,
+    double costInr, {
+    double? manualDistanceKm,
+    bool clearManualDistance = false,
+    double? odometerKm,
+    bool clearOdometer = false,
+  }) async {
     final index = _fills.indexWhere((f) => f.id == id);
     if (index != -1) {
-      _fills[index] = _fills[index].copyWith(date: date, liters: liters, costInr: costInr);
+      _fills[index] = _fills[index].copyWith(
+        date: date,
+        liters: liters,
+        costInr: costInr,
+        manualDistanceKm: manualDistanceKm,
+        clearManualDistance: clearManualDistance,
+        odometerKm: odometerKm,
+        clearOdometer: clearOdometer,
+      );
       _fills.sort((a, b) => b.date.compareTo(a.date));
       await calculateAllMileage();
       await saveFills();
@@ -126,72 +282,190 @@ class FuelService extends ChangeNotifier {
     }
   }
 
-  Future<void> calculateAllMileage() async {
-    if (_fills.isEmpty) return;
-
-    // Get all rides to calculate distance
-    final rides = await _loadAllRides();
-
-    // Sort fills chronologically for calculation
-    final sortedFills = List<FuelFill>.from(_fills)..sort((a, b) => a.date.compareTo(b.date));
-    final now = DateTime.now();
-
-    for (int i = 0; i < sortedFills.length; i++) {
-      final currentFill = sortedFills[i];
-      final endDate = i + 1 < sortedFills.length ? sortedFills[i + 1].date : now;
-
-      double totalDistanceMeters = 0.0;
-      for (final ride in rides) {
-        final rideDate = DateTime.parse(ride['date'] as String);
-        final includeRide = (rideDate.isAfter(currentFill.date) || rideDate.isAtSameMomentAs(currentFill.date)) &&
-            (rideDate.isBefore(endDate) || rideDate.isAtSameMomentAs(endDate));
-        if (includeRide) {
-          totalDistanceMeters += (ride['distance'] as num).toDouble();
-        }
-      }
-
-      currentFill.distanceSinceFillKm = totalDistanceMeters / 1000;
-
-      if (currentFill.liters > 0 && totalDistanceMeters > 0) {
-        currentFill.mileage = (totalDistanceMeters / 1000) / currentFill.liters;
-      } else {
-        currentFill.mileage = null;
-      }
-    }
-
+  /// Updates only the distance/odometer adjustment for an existing fill.
+  Future<void> updateFillDistance(
+    String id, {
+    double? manualDistanceKm,
+    double? odometerKm,
+    bool clearOdometer = false,
+    bool resetToGps = false,
+  }) async {
+    final index = _fills.indexWhere((f) => f.id == id);
+    if (index == -1) return;
+    _fills[index] = _fills[index].copyWith(
+      manualDistanceKm: resetToGps ? null : manualDistanceKm,
+      clearManualDistance: resetToGps,
+      odometerKm: clearOdometer ? null : odometerKm,
+      clearOdometer: clearOdometer,
+    );
+    await calculateAllMileage();
+    await saveFills();
     notifyListeners();
   }
 
-  Future<List<Map<String, dynamic>>> _loadAllRides() async {
-    final List<Map<String, dynamic>> allRides = [];
+  /// Returns raw GPS-tracked distance (in km) for [fillId]'s period.
+  double gpsDistanceKmForFill(String fillId) {
+    final sortedFills = List<FuelFill>.from(_fills)
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final idx = sortedFills.indexWhere((f) => f.id == fillId);
+    if (idx == -1) return 0.0;
+    final endDate =
+        idx + 1 < sortedFills.length ? sortedFills[idx + 1].date : DateTime.now();
+    return _gpsDistanceKmBetween(
+      _rideDistances.values.toList(),
+      sortedFills[idx].date,
+      endDate,
+    );
+  }
+
+  /// Registers a single ride into the persistent mileage ledger and updates
+  /// mileage metrics. Call whenever a ride completes or is restored.
+  Future<void> recordRideDistance(Map<String, dynamic> ride) async {
+    final key = _rideKey(ride);
+    if (key == null) return;
+    _rideDistances[key] = {
+      'date': (ride['date'] ?? ride['startTime']) as String,
+      'distance':
+          ((ride['distance'] ?? ride['totalDistance']) as num).toDouble(),
+    };
+    await calculateAllMileage();
+    await saveFills();
+  }
+
+  /// Removes a ride from the persistent mileage ledger (for explicit user
+  /// deletions — NOT used when exporting & clearing monthly rides).
+  Future<void> removeRideFromMileageIndex(Map<String, dynamic> ride) async {
+    final key = _rideKey(ride);
+    if (key == null) return;
+    _rideDistances.remove(key);
+    await calculateAllMileage();
+    await saveFills();
+  }
+
+  /// Scans active `ride_*.json` and `archive_*.json` files on disk and merges
+  /// them into `_rideDistances` without discarding already-exported entries.
+  Future<void> syncRideDistancesFromDisk() async {
+    final dir = await getApplicationDocumentsDirectory();
+    await _syncRideDistancesFromDisk(dir);
+    await _saveMileageLedger();
+  }
+
+  Future<void> _syncRideDistancesFromDisk(Directory dir) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final files = dir.listSync().where((f) => f.path.endsWith('.json')).toList();
+      final files =
+          dir.listSync().whereType<File>().where((f) => f.path.endsWith('.json'));
 
-      for (var f in files) {
+      for (final f in files) {
         final name = f.path.split(Platform.pathSeparator).last;
-        if (name.contains('fuel_data.json') || name.contains('speed_settings.json')) continue;
-
+        if (!name.startsWith('ride_') &&
+            !name.startsWith('archive_') &&
+            !name.startsWith('commute_')) {
+          continue;
+        }
         try {
-          final content = await File(f.path).readAsString();
-          final data = jsonDecode(content);
-
-          if (name.startsWith('archive_')) {
-            if (data is List) {
-              for (var ride in data) {
-                if (ride is Map<String, dynamic>) allRides.add(ride);
+          final data = jsonDecode(await f.readAsString());
+          if (name.startsWith('archive_') && data is List) {
+            for (final item in data) {
+              if (item is Map<String, dynamic>) {
+                _upsertRideEntry(item);
+              } else if (item is Map) {
+                _upsertRideEntry(Map<String, dynamic>.from(item));
               }
             }
-          } else if (name.startsWith('ride_')) {
-            if (data is Map<String, dynamic>) allRides.add(data);
+          } else if (name.startsWith('commute_') &&
+              data is Map &&
+              data['runs'] is List) {
+            for (final item in data['runs'] as List) {
+              if (item is Map) {
+                _upsertRideEntry(Map<String, dynamic>.from(item));
+              }
+            }
+          } else if (name.startsWith('ride_') && data is Map) {
+            _upsertRideEntry(Map<String, dynamic>.from(data));
           }
         } catch (e) {
           debugPrint('⚠️ Error reading ride file ${f.path}: $e');
         }
       }
     } catch (e) {
-      debugPrint('❌ Error loading rides for mileage: $e');
+      debugPrint('❌ Error syncing ride distances: $e');
     }
-    return allRides;
+  }
+
+  void _upsertRideEntry(Map<String, dynamic> ride) {
+    final key = _rideKey(ride);
+    if (key == null) return;
+    _rideDistances[key] = {
+      'date': (ride['date'] ?? ride['startTime']) as String,
+      'distance':
+          ((ride['distance'] ?? ride['totalDistance']) as num).toDouble(),
+    };
+  }
+
+  double _gpsDistanceKmBetween(
+    List<Map<String, dynamic>> rides,
+    DateTime start,
+    DateTime end,
+  ) {
+    double totalDistanceMeters = 0.0;
+    for (final ride in rides) {
+      final rawDate = ride['date'] as String?;
+      final rideDate = rawDate != null ? DateTime.tryParse(rawDate) : null;
+      if (rideDate == null) continue;
+      final includeRide =
+          (rideDate.isAfter(start) || rideDate.isAtSameMomentAs(start)) &&
+              (rideDate.isBefore(end) || rideDate.isAtSameMomentAs(end));
+      if (includeRide) {
+        totalDistanceMeters += (ride['distance'] as num).toDouble();
+      }
+    }
+    return totalDistanceMeters / 1000.0;
+  }
+
+  Future<void> calculateAllMileage() async {
+    if (_fills.isEmpty) {
+      await _saveMileageLedger();
+      return;
+    }
+
+    // Ensure disk rides are merged in case rides were added/restored externally.
+    final dir = await getApplicationDocumentsDirectory();
+    await _syncRideDistancesFromDisk(dir);
+
+    final rides = _rideDistances.values.toList();
+
+    // Sort fills chronologically for calculation
+    final sortedFills = List<FuelFill>.from(_fills)
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final now = DateTime.now();
+
+    for (int i = 0; i < sortedFills.length; i++) {
+      final currentFill = sortedFills[i];
+      final endDate = i + 1 < sortedFills.length ? sortedFills[i + 1].date : now;
+
+      final gpsKm = _gpsDistanceKmBetween(rides, currentFill.date, endDate);
+
+      double? odoDeltaKm;
+      if (currentFill.odometerKm != null && i + 1 < sortedFills.length) {
+        final nextOdo = sortedFills[i + 1].odometerKm;
+        if (nextOdo != null && nextOdo >= currentFill.odometerKm!) {
+          odoDeltaKm = nextOdo - currentFill.odometerKm!;
+        }
+      }
+
+      final effectiveDistanceKm =
+          currentFill.manualDistanceKm ?? odoDeltaKm ?? gpsKm;
+
+      currentFill.distanceSinceFillKm = effectiveDistanceKm;
+
+      if (currentFill.liters > 0 && effectiveDistanceKm > 0) {
+        currentFill.mileage = effectiveDistanceKm / currentFill.liters;
+      } else {
+        currentFill.mileage = null;
+      }
+    }
+
+    await _saveMileageLedger();
+    notifyListeners();
   }
 }

@@ -11,8 +11,11 @@ class RideNotificationService {
   static final RideNotificationService instance = RideNotificationService._();
 
   static const int _notifId = 42;
+  static const int _serviceNotifId = 43;
   static const String _channelId = 'swiftride_tracking';
   static const String _channelName = 'SwiftRide Tracking';
+  static const String _serviceChannelId = 'swiftride_service';
+  static const String _serviceChannelName = 'Bike Care Reminders';
 
   static const String actionPause = 'ride_pause';
   static const String actionResume = 'ride_resume';
@@ -70,7 +73,10 @@ class RideNotificationService {
     });
   }
 
-  Future<void> showTracking({required bool isPaused}) async {
+  Future<void> showTracking({
+    required bool isPaused,
+    bool isAutoPaused = false,
+  }) async {
     final androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
@@ -95,13 +101,50 @@ class RideNotificationService {
       ],
     );
 
-    await _plugin.show(
-      _notifId,
-      'SwiftRide Live',
-      isPaused ? 'Ride paused' : 'Tracking your active ride...',
-      NotificationDetails(android: androidDetails),
-    );
+    final body = isAutoPaused
+        ? 'Ride auto-paused (stationary)'
+        : (isPaused ? 'Ride paused' : 'Tracking your active ride...');
+
+    try {
+      await _plugin.show(
+        _notifId,
+        'SwiftRide Live',
+        body,
+        NotificationDetails(android: androidDetails),
+      );
+    } catch (e) {
+      debugPrint('⚠️ Notification show skipped: $e');
+    }
   }
 
-  Future<void> dismiss() => _plugin.cancel(_notifId);
+  Future<void> showServiceReminder({
+    required String title,
+    required String body,
+  }) async {
+    const androidDetails = AndroidNotificationDetails(
+      _serviceChannelId,
+      _serviceChannelName,
+      channelDescription: 'Daily batched maintenance & bike care reminders',
+      importance: Importance.defaultImportance,
+      priority: Priority.defaultPriority,
+    );
+    try {
+      await _plugin.show(
+        _serviceNotifId,
+        title,
+        body,
+        const NotificationDetails(android: androidDetails),
+      );
+    } catch (e) {
+      debugPrint('⚠️ Service reminder notification skipped: $e');
+    }
+  }
+
+  Future<void> dismiss() async {
+    try {
+      await _plugin.cancel(_notifId);
+    } catch (e) {
+      debugPrint('⚠️ Notification dismiss skipped: $e');
+    }
+  }
 }
