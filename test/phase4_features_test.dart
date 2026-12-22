@@ -9,6 +9,7 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ride_tracker_1/models/service_task.dart';
+import 'package:ride_tracker_1/pages/commute_stack_page.dart';
 import 'package:ride_tracker_1/pages/fuel_dashboard.dart';
 import 'package:ride_tracker_1/pages/garage_page.dart';
 import 'package:ride_tracker_1/pages/history_page.dart';
@@ -532,5 +533,104 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.commit), findsOneWidget);
+  });
+
+  testWidgets(
+      'CommuteStackPage previews and adds non-bundled rides to existing bundle',
+      (WidgetTester tester) async {
+    final stackFile = File(
+        '${docsDir.path}${Platform.pathSeparator}commute_1700009000.json');
+    final stackMap = {
+      'type': 'commute_stack',
+      'id': 'commute_1700009000',
+      'name': 'Office Commute',
+      'createdAt': '2026-12-20T09:00:00.000',
+      'runs': [
+        {
+          'date': '2026-12-20T09:30:00.000',
+          'distance': 10000.0,
+          'topSpeed': 60.0,
+          'duration': '00:20:00',
+          'route': [
+            [18.5200, 73.8500],
+            [18.5800, 73.9100],
+          ],
+        },
+        {
+          'date': '2026-12-21T09:30:00.000',
+          'distance': 10100.0,
+          'topSpeed': 62.0,
+          'duration': '00:21:00',
+          'route': [
+            [18.5200, 73.8500],
+            [18.5800, 73.9100],
+          ],
+        },
+      ],
+    };
+    stackFile.writeAsStringSync(jsonEncode(stackMap));
+    stackMap['filePath'] = stackFile.path;
+
+    // 1 matching unbundled ride + 1 unrelated unbundled ride
+    File('${docsDir.path}${Platform.pathSeparator}ride_1700009500.json')
+        .writeAsStringSync(jsonEncode({
+      'date': '2026-12-22T09:30:00.000',
+      'distance': 10200.0,
+      'topSpeed': 64.0,
+      'duration': '00:19:00',
+      'route': [
+        [18.5200, 73.8500],
+        [18.5800, 73.9100],
+      ],
+    }));
+    File('${docsDir.path}${Platform.pathSeparator}ride_1700009600.json')
+        .writeAsStringSync(jsonEncode({
+      'name': 'Evening Errand',
+      'date': '2026-12-22T18:00:00.000',
+      'distance': 3500.0,
+      'topSpeed': 45.0,
+      'duration': '00:12:00',
+      'route': [
+        [18.5000, 73.8000],
+        [18.5100, 73.8100],
+      ],
+    }));
+
+    await tester.pumpWidget(
+      MaterialApp(home: CommuteStackPage(stack: stackMap)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('SUPERIMPOSED RUNS (2)'), findsOneWidget);
+
+    await tester.runAsync(() => tester.tap(find.text('ADD RUNS')));
+    for (int i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text('ADD RIDES TO BUNDLE').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('ADD RIDES TO BUNDLE'), findsOneWidget);
+    expect(find.text('MATCH'), findsOneWidget);
+    expect(find.text('EVENING ERRAND'), findsOneWidget);
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pump();
+    expect(find.text('ADD (1)'), findsOneWidget);
+
+    await tester.runAsync(() => tester.tap(find.text('ADD (1)')));
+    for (int i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text('SUPERIMPOSED RUNS (3)').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('SUPERIMPOSED RUNS (3)'), findsOneWidget);
   });
 }

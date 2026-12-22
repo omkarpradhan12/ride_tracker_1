@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../services/ride_merge_service.dart';
+import '../services/ride_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/gpx_exporter.dart';
@@ -187,20 +188,50 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             color: SwiftTheme.surfaceCard,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'SUPERIMPOSED RUNS (${_runs.length})',
-                  style: TextStyle(
-                    color: SwiftTheme.accent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.1,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'SUPERIMPOSED RUNS (${_runs.length})',
+                        style: TextStyle(
+                          color: SwiftTheme.accent,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Top Peak: ${bestTop.toStringAsFixed(0)} km/h',
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  'Top Peak: ${bestTop.toStringAsFixed(0)} km/h',
-                  style: const TextStyle(color: Colors.white54, fontSize: 11),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: SwiftTheme.accent,
+                    backgroundColor: SwiftTheme.accent.withValues(alpha: 0.12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _showAddRidesSheet,
+                  icon: const Icon(Icons.playlist_add, size: 16),
+                  label: const Text(
+                    'ADD RUNS',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
@@ -523,5 +554,373 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+  }
+
+  Future<void> _showAddRidesSheet() async {
+    final allUnbundled =
+        await RideService.instance.loadAllRides(attachFilePath: true);
+    if (!mounted) return;
+
+    if (allUnbundled.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No non-bundled rides available to add.')),
+      );
+      return;
+    }
+
+    // Sort matching routes first, then newest date descending.
+    final candidates = List<Map<String, dynamic>>.from(allUnbundled)
+      ..sort((a, b) {
+        final ma = RideMergeService.instance.ridesMatchStack(a, _stack);
+        final mb = RideMergeService.instance.ridesMatchStack(b, _stack);
+        if (ma != mb) return ma ? -1 : 1;
+        final da = (a['date'] ?? a['startTime'] ?? '').toString();
+        final db = (b['date'] ?? b['startTime'] ?? '').toString();
+        return db.compareTo(da);
+      });
+
+    final selectedIndices = <int>{};
+    int previewIndex = 0;
+    final previewMapController = MapController();
+
+    final stackAnchorPts = _runs.isNotEmpty
+        ? RideExportHelper.parseRoutePoints(_runs.first['route'])
+        : const <LatLng>[];
+
+    void fitPreview(List<LatLng> candPts) {
+      final combined = [...stackAnchorPts, ...candPts];
+      if (combined.isEmpty) return;
+      if (combined.length == 1) {
+        previewMapController.move(combined.first, 14.5);
+        return;
+      }
+      final minLat = combined.map((p) => p.latitude).reduce(min);
+      final maxLat = combined.map((p) => p.latitude).reduce(max);
+      final minLng = combined.map((p) => p.longitude).reduce(min);
+      final maxLng = combined.map((p) => p.longitude).reduce(max);
+      if (minLat == maxLat && minLng == maxLng) {
+        previewMapController.move(combined.first, 14.5);
+        return;
+      }
+      previewMapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
+          padding: const EdgeInsets.all(28),
+        ),
+      );
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (candidates.isNotEmpty) {
+        fitPreview(
+          RideExportHelper.parseRoutePoints(candidates[previewIndex]['route']),
+        );
+      }
+    });
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: SwiftTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final previewRide = candidates[previewIndex];
+          final previewPts =
+              RideExportHelper.parseRoutePoints(previewRide['route']);
+          final style = SettingsService.instance.mapLayerStyle;
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'ADD RIDES TO BUNDLE',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white54),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                // Live route preview map comparing candidate vs bundle
+                SizedBox(
+                  height: 170,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Stack(
+                        children: [
+                          FlutterMap(
+                            mapController: previewMapController,
+                            options: MapOptions(
+                              initialCenter: previewPts.isNotEmpty
+                                  ? previewPts.first
+                                  : (stackAnchorPts.isNotEmpty
+                                      ? stackAnchorPts.first
+                                      : const LatLng(18.52, 73.85)),
+                              initialZoom: 13.5,
+                            ),
+                            children: [
+                              RideMapWidgets.osmTileLayer(style: style),
+                              PolylineLayer(
+                                polylines: [
+                                  if (stackAnchorPts.length >= 2)
+                                    Polyline(
+                                      points: stackAnchorPts,
+                                      color: SwiftTheme.accent
+                                          .withValues(alpha: 0.4),
+                                      strokeWidth: 3.5,
+                                    ),
+                                  if (previewPts.length >= 2)
+                                    Polyline(
+                                      points: previewPts,
+                                      color: SwiftTheme.green,
+                                      strokeWidth: 4.5,
+                                    ),
+                                ],
+                              ),
+                              if (previewPts.isNotEmpty)
+                                MarkerLayer(
+                                  markers: [
+                                    Marker(
+                                      point: previewPts.first,
+                                      width: 22,
+                                      height: 22,
+                                      child: RideMapWidgets.circleIcon(
+                                        Colors.green,
+                                        Icons.play_arrow,
+                                      ),
+                                    ),
+                                    Marker(
+                                      point: previewPts.last,
+                                      width: 22,
+                                      height: 22,
+                                      child: RideMapWidgets.circleIcon(
+                                        Colors.red,
+                                        Icons.stop,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                          Positioned(
+                            left: 8,
+                            bottom: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: SwiftTheme.surface.withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                previewPts.length < 2
+                                    ? 'No GPS path recorded'
+                                    : 'Green = selected preview • Accent = bundle',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: candidates.length,
+                    itemBuilder: (_, i) {
+                      final r = candidates[i];
+                      final isMatch = RideMergeService.instance
+                          .ridesMatchStack(r, _stack);
+                      final isPreview = i == previewIndex;
+                      final isChecked = selectedIndices.contains(i);
+                      final distKm =
+                          (((r['distance'] ?? r['totalDistance']) as num?)
+                                      ?.toDouble() ??
+                                  0.0) /
+                              1000.0;
+                      final rawDate =
+                          (r['date'] ?? r['startTime'] ?? '').toString();
+                      final dt = DateTime.tryParse(rawDate);
+                      final rideName = (r['name'] as String?)?.trim() ?? '';
+
+                      return GestureDetector(
+                        onTap: () {
+                          setSheetState(() => previewIndex = i);
+                          fitPreview(
+                            RideExportHelper.parseRoutePoints(r['route']),
+                          );
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: SwiftTheme.cardDecoration(
+                            color: SwiftTheme.surfaceCard,
+                            borderColor: isPreview
+                                ? SwiftTheme.accent
+                                : SwiftTheme.borderSubtle,
+                            radius: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        if (rideName.isNotEmpty) ...[
+                                          Flexible(
+                                            child: Text(
+                                              rideName.toUpperCase(),
+                                              style: TextStyle(
+                                                color: SwiftTheme.accent,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
+                                        if (isMatch)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: SwiftTheme.green
+                                                  .withValues(alpha: 0.16),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: const Text(
+                                              'MATCH',
+                                              style: TextStyle(
+                                                color: SwiftTheme.green,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    Text(
+                                      dt != null
+                                          ? DateFormat('MMM dd • hh:mm a')
+                                              .format(dt)
+                                          : rawDate,
+                                      style: const TextStyle(
+                                        color: Colors.white54,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${distKm.toStringAsFixed(2)} KM • ${(r['duration'] as String?) ?? '00:00:00'}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Checkbox(
+                                value: isChecked,
+                                activeColor: SwiftTheme.accent,
+                                onChanged: (val) => setSheetState(() {
+                                  if (val == true) {
+                                    selectedIndices.add(i);
+                                  } else {
+                                    selectedIndices.remove(i);
+                                  }
+                                }),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: selectedIndices.isNotEmpty
+                          ? SwiftTheme.accent
+                          : SwiftTheme.surfaceCard,
+                      foregroundColor: selectedIndices.isNotEmpty
+                          ? Colors.black
+                          : Colors.white38,
+                      minimumSize: const Size(double.infinity, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: selectedIndices.isEmpty
+                        ? null
+                        : () async {
+                            final chosen = selectedIndices
+                                .map((idx) => candidates[idx])
+                                .toList();
+                            final updatedRuns = await RideMergeService.instance
+                                .appendRidesToStack(_stack, chosen);
+                            widget.onChanged?.call();
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            if (!mounted) return;
+                            setState(() {
+                              _runs = updatedRuns;
+                              _highlightedIndex = null;
+                            });
+                            _fitAllBounds();
+                          },
+                    child: Text(
+                      selectedIndices.isEmpty
+                          ? 'SELECT RIDES TO ADD'
+                          : 'ADD (${selectedIndices.length})',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    previewMapController.dispose();
   }
 }

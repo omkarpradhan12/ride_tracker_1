@@ -319,17 +319,16 @@ class RideMergeService {
     return file;
   }
 
-  Future<void> appendRidesToStack(
+  Future<List<Map<String, dynamic>>> appendRidesToStack(
     Map<String, dynamic> stack,
     List<Map<String, dynamic>> incomingRides,
   ) async {
     final stackPath = stack['filePath'] as String?;
-    if (stackPath == null || incomingRides.isEmpty) return;
-
     final existingRuns = ((stack['runs'] as List?) ?? [])
         .whereType<Map>()
         .map((m) => Map<String, dynamic>.from(m))
         .toList();
+    if (stackPath == null || incomingRides.isEmpty) return existingRuns;
 
     final seenDates = existingRuns
         .map((r) => (r['date'] ?? r['startTime'])?.toString())
@@ -350,11 +349,27 @@ class RideMergeService {
     }
 
     existingRuns.sort((a, b) => _rideEndTime(b).compareTo(_rideEndTime(a)));
+    stack['runs'] = existingRuns;
     final toSave = Map<String, dynamic>.from(stack)
       ..remove('filePath')
       ..['runs'] = existingRuns;
 
     await File(stackPath).writeAsString(jsonEncode(toSave));
+    return existingRuns;
+  }
+
+  /// Returns whether an unbundled [ride] matches [stack]'s anchor route & distance.
+  bool ridesMatchStack(
+    Map<String, dynamic> ride,
+    Map<String, dynamic> stack,
+  ) {
+    final runs = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
+    if (runs.isEmpty) return false;
+    return _ridesMatchCommute(
+      ride,
+      Map<String, dynamic>.from(runs.first),
+      respectTimeWindow: false,
+    );
   }
 
   bool _ridesMatchCommute(
