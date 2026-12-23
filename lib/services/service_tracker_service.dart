@@ -20,10 +20,12 @@ class ServiceTrackerService extends ChangeNotifier {
   List<ServiceTask> _tasks = [];
   double _baseOdometerKm = 0.0;
   bool _isLoading = false;
+  bool _initialized = false;
 
   List<ServiceTask> get tasks => List.unmodifiable(_tasks);
   double get baseOdometerKm => _baseOdometerKm;
   bool get isLoading => _isLoading;
+  bool get isInitialized => _initialized;
 
   /// Total bike odometer estimated from calibrated baseline + persistent
   /// tracked GPS ride distances in [FuelService].
@@ -65,6 +67,7 @@ class ServiceTrackerService extends ChangeNotifier {
         _tasks = List<ServiceTask>.from(ServiceTask.defaultPresets());
       }
     } finally {
+      _initialized = true;
       _isLoading = false;
       notifyListeners();
     }
@@ -114,6 +117,16 @@ class ServiceTrackerService extends ChangeNotifier {
   Future<void> setCurrentOdometerKm(double odoKm) async {
     final tracked = FuelService.instance.totalTrackedRideKm;
     _baseOdometerKm = odoKm - tracked;
+    await _save();
+    notifyListeners();
+  }
+
+  /// Syncs the Garage odometer baseline from a Petrol entry's [odoKm] at
+  /// [fillDate] so tracked rides after that fill continue adding cleanly.
+  Future<void> syncFromFuelOdometer(double odoKm, DateTime fillDate) async {
+    if (!_initialized) return;
+    final trackedUpToFill = FuelService.instance.gpsDistanceKmUpTo(fillDate);
+    _baseOdometerKm = odoKm - trackedUpToFill;
     await _save();
     notifyListeners();
   }

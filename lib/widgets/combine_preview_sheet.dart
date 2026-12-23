@@ -98,7 +98,9 @@ class _CombinePreviewSheetState extends State<CombinePreviewSheet> {
     final stack = _targetStack;
     if (stack == null) return const [];
     final runs = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
-    if (runs.isEmpty) return const [];
+    if (runs.isEmpty) {
+      return RideExportHelper.parseRoutePoints(stack['anchorRoute']);
+    }
     return RideExportHelper.parseRoutePoints(runs.first['route']);
   }
 
@@ -650,42 +652,45 @@ class _CombinePreviewSheetState extends State<CombinePreviewSheet> {
                 },
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                      canConfirm ? SwiftTheme.accent : SwiftTheme.surfaceCard,
-                  foregroundColor: canConfirm ? Colors.black : Colors.white38,
-                  minimumSize: const Size(double.infinity, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor:
+                        canConfirm ? SwiftTheme.accent : SwiftTheme.surfaceCard,
+                    foregroundColor: canConfirm ? Colors.black : Colors.white38,
+                    minimumSize: const Size(double.infinity, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                ),
-                onPressed: canConfirm
-                    ? () {
-                        final rawName = _nameController.text.trim();
-                        final fallback =
-                            isCombine ? 'Combined Trip' : 'Office Commute';
-                        Navigator.pop(
-                          context,
-                          MergeStudioResult(
-                            mode: _mode,
-                            name: rawName.isEmpty ? fallback : rawName,
-                            rides: selected,
-                            targetStack:
-                                isCombine ? null : _targetStack,
-                          ),
-                        );
-                      }
-                    : null,
-                child: Text(
-                  _confirmLabel(
-                    isCombine: isCombine,
-                    canConfirm: canConfirm,
-                    count: selected.length,
+                  onPressed: canConfirm
+                      ? () {
+                          final rawName = _nameController.text.trim();
+                          final fallback =
+                              isCombine ? 'Combined Trip' : 'Office Commute';
+                          Navigator.pop(
+                            context,
+                            MergeStudioResult(
+                              mode: _mode,
+                              name: rawName.isEmpty ? fallback : rawName,
+                              rides: selected,
+                              targetStack:
+                                  isCombine ? null : _targetStack,
+                            ),
+                          );
+                        }
+                      : null,
+                  child: Text(
+                    _confirmLabel(
+                      isCombine: isCombine,
+                      canConfirm: canConfirm,
+                      count: selected.length,
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
             ),

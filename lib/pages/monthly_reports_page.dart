@@ -130,7 +130,9 @@ class _MonthlyReportsPageState extends State<MonthlyReportsPage> {
           ),
         ],
       ),
-      body: Column(
+      body: SafeArea(
+        top: false,
+        child: Column(
         children: [
           Container(
             margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -186,6 +188,7 @@ class _MonthlyReportsPageState extends State<MonthlyReportsPage> {
                       ),
           ),
         ],
+        ),
       ),
     );
   }

@@ -50,6 +50,9 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
     for (final r in _runs) {
       allPts.addAll(RideExportHelper.parseRoutePoints(r['route']));
     }
+    if (allPts.isEmpty) {
+      allPts.addAll(RideExportHelper.parseRoutePoints(_stack['anchorRoute']));
+    }
     if (allPts.isEmpty) return;
     if (allPts.length == 1) {
       _mapController.move(allPts.first, 15.0);
@@ -162,7 +165,9 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
           ),
         ],
       ),
-      body: Column(
+      body: SafeArea(
+        top: false,
+        child: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -237,7 +242,18 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
             ),
           ),
           Expanded(
-            child: ListView.builder(
+            child: _runs.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(
+                        'Bundle shell active — new matching commutes will refill this stack automatically, or tap ADD RUNS.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white54, fontSize: 13),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               itemCount: _runs.length,
               itemBuilder: (context, index) {
@@ -378,6 +394,7 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -450,7 +467,16 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
         ? activePoints
         : (_runs.isNotEmpty
             ? RideExportHelper.parseRoutePoints(_runs.first['route'])
-            : const <LatLng>[]);
+            : RideExportHelper.parseRoutePoints(_stack['anchorRoute']));
+    if (_runs.isEmpty && anchorPts.length >= 2) {
+      basePolylines.add(
+        Polyline(
+          points: anchorPts,
+          color: SwiftTheme.accent.withValues(alpha: 0.45),
+          strokeWidth: 3.5,
+        ),
+      );
+    }
 
     return ListenableBuilder(
       listenable: SettingsService.instance,
@@ -585,7 +611,7 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
 
     final stackAnchorPts = _runs.isNotEmpty
         ? RideExportHelper.parseRoutePoints(_runs.first['route'])
-        : const <LatLng>[];
+        : RideExportHelper.parseRoutePoints(_stack['anchorRoute']);
 
     void fitPreview(List<LatLng> candPts) {
       final combined = [...stackAnchorPts, ...candPts];
@@ -621,6 +647,7 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -632,9 +659,11 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
               RideExportHelper.parseRoutePoints(previewRide['route']);
           final style = SettingsService.instance.mapLayerStyle;
 
-          return SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.78,
-            child: Column(
+          return SafeArea(
+            top: false,
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.78,
+              child: Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
@@ -916,6 +945,7 @@ class _CommuteStackPageState extends State<CommuteStackPage> {
                   ),
                 ),
               ],
+            ),
             ),
           );
         },

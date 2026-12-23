@@ -4,6 +4,7 @@ class FuelFill {
   final double liters;
   final double costInr;
   final double? manualDistanceKm;
+  final double? manualDeltaKm;
   final double? odometerKm;
   double? mileage; // Calculated mileage for this fill (km/L)
   double? distanceSinceFillKm; // Effective distance recorded from this fill until next fill or now
@@ -14,12 +15,14 @@ class FuelFill {
     required this.liters,
     required this.costInr,
     this.manualDistanceKm,
+    this.manualDeltaKm,
     this.odometerKm,
     this.mileage,
     this.distanceSinceFillKm,
   });
 
-  bool get isDistanceManuallyAdjusted => manualDistanceKm != null;
+  bool get isDistanceManuallyAdjusted =>
+      manualDeltaKm != null || manualDistanceKm != null;
   bool get hasOdometer => odometerKm != null;
 
   /// Calculate rupees per liter
@@ -39,6 +42,7 @@ class FuelFill {
         'liters': liters,
         'costInr': costInr,
         if (manualDistanceKm != null) 'manualDistanceKm': manualDistanceKm,
+        if (manualDeltaKm != null) 'manualDeltaKm': manualDeltaKm,
         if (odometerKm != null) 'odometerKm': odometerKm,
         'mileage': mileage,
         'distanceSinceFillKm': distanceSinceFillKm,
@@ -50,6 +54,7 @@ class FuelFill {
         liters: (json['liters'] as num).toDouble(),
         costInr: (json['costInr'] as num?)?.toDouble() ?? 0.0,
         manualDistanceKm: (json['manualDistanceKm'] as num?)?.toDouble(),
+        manualDeltaKm: (json['manualDeltaKm'] as num?)?.toDouble(),
         odometerKm: (json['odometerKm'] as num?)?.toDouble(),
         mileage: (json['mileage'] as num?)?.toDouble(),
         distanceSinceFillKm: (json['distanceSinceFillKm'] as num?)?.toDouble(),
@@ -62,6 +67,8 @@ class FuelFill {
     double? costInr,
     double? manualDistanceKm,
     bool clearManualDistance = false,
+    double? manualDeltaKm,
+    bool clearManualDelta = false,
     double? odometerKm,
     bool clearOdometer = false,
     double? mileage,
@@ -75,6 +82,8 @@ class FuelFill {
       manualDistanceKm: clearManualDistance
           ? null
           : (manualDistanceKm ?? this.manualDistanceKm),
+      manualDeltaKm:
+          clearManualDelta ? null : (manualDeltaKm ?? this.manualDeltaKm),
       odometerKm: clearOdometer ? null : (odometerKm ?? this.odometerKm),
       mileage: mileage ?? this.mileage,
       distanceSinceFillKm: distanceSinceFillKm ?? this.distanceSinceFillKm,

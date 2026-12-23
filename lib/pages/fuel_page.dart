@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/fuel_fill.dart';
 import '../services/fuel_service.dart';
+import '../services/service_tracker_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import 'fuel_dashboard.dart';
@@ -735,10 +736,9 @@ class _FuelPageState extends State<FuelPage> {
 
   Future<void> _showEditDistanceDialog(FuelFill fill) async {
     final gpsKm = FuelService.instance.gpsDistanceKmForFill(fill.id);
-    final currentKm = fill.manualDistanceKm ?? fill.distanceSinceFillKm ?? gpsKm;
-    final kmController = TextEditingController(
-      text: currentKm > 0 ? currentKm.toStringAsFixed(1) : '',
-    );
+    final currentKm = fill.distanceSinceFillKm ?? fill.manualDistanceKm ?? gpsKm;
+    final initialKmText = currentKm > 0 ? currentKm.toStringAsFixed(1) : '';
+    final kmController = TextEditingController(text: initialKmText);
     final odoController = TextEditingController(
       text: fill.odometerKm != null ? fill.odometerKm!.toStringAsFixed(1) : '',
     );
@@ -752,6 +752,7 @@ class _FuelPageState extends State<FuelPage> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -759,162 +760,192 @@ class _FuelPageState extends State<FuelPage> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                16,
-                20,
-                MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(2),
+            final deltaText = fill.manualDeltaKm != null
+                ? ' • Offset: ${fill.manualDeltaKm! >= 0 ? '+' : ''}${fill.manualDeltaKm!.toStringAsFixed(1)} km'
+                : '';
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  16,
+                  20,
+                  MediaQuery.of(context).viewInsets.bottom + 20,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
                       ),
-                    ),
-                    const Text(
-                      "EDIT KM DRIVEN",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                      const Text(
+                        "EDIT KM DRIVEN",
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      "GPS tracked for this period: ${gpsKm.toStringAsFixed(1)} KM",
-                      style: const TextStyle(color: Colors.white54, fontSize: 12),
-                    ),
-                    const SizedBox(height: 12),
-                    _dialogInput(
-                      controller: kmController,
-                      hint: "KM Driven (e.g. 154.0)",
-                      icon: Icons.route,
-                      iconColor: Colors.greenAccent,
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [2.0, 5.0, 10.0, 12.0].map((delta) {
-                        return ActionChip(
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          side: BorderSide(
-                            color: SwiftTheme.accent.withValues(alpha: 0.35),
-                          ),
-                          label: Text(
-                            "+${delta.toInt()} km",
-                            style: TextStyle(
-                              color: SwiftTheme.accent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
+                      const SizedBox(height: 6),
+                      Text(
+                        "GPS tracked: ${gpsKm.toStringAsFixed(1)} KM$deltaText",
+                        style:
+                            const TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        "Future rides continue adding onto this tank automatically.",
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      const SizedBox(height: 12),
+                      _dialogInput(
+                        controller: kmController,
+                        hint: "KM Driven (e.g. 154.0)",
+                        icon: Icons.route,
+                        iconColor: Colors.greenAccent,
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [2.0, 5.0, 10.0, 12.0].map((delta) {
+                          return ActionChip(
+                            backgroundColor:
+                                Colors.white.withValues(alpha: 0.08),
+                            side: BorderSide(
+                              color: SwiftTheme.accent.withValues(alpha: 0.35),
+                            ),
+                            label: Text(
+                              "+${delta.toInt()} km",
+                              style: TextStyle(
+                                color: SwiftTheme.accent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            onPressed: () =>
+                                setDialogState(() => addDelta(delta)),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 14),
+                      _dialogInput(
+                        controller: odoController,
+                        hint: "Bike Odometer at fill (optional, km)",
+                        icon: Icons.speed,
+                        iconColor: Colors.cyan,
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        "Tip: Entering odometer on consecutive fills auto-computes exact KM between tanks and syncs Garage.",
+                        style: TextStyle(color: Colors.white38, fontSize: 10),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (fill.isDistanceManuallyAdjusted)
+                            TextButton(
+                              onPressed: () async {
+                                final odoText = odoController.text.trim();
+                                final odo = odoText.isEmpty
+                                    ? null
+                                    : double.tryParse(odoText);
+                                await FuelService.instance.updateFillDistance(
+                                  fill.id,
+                                  odometerKm: odo,
+                                  clearOdometer: odoText.isEmpty,
+                                  resetToGps: true,
+                                );
+                                if (odo != null &&
+                                    FuelService.instance.latestFill?.id ==
+                                        fill.id) {
+                                  await ServiceTrackerService.instance
+                                      .syncFromFuelOdometer(odo, fill.date);
+                                }
+                                if (context.mounted) Navigator.pop(context);
+                              },
+                              child: const Text(
+                                "RESET TO GPS",
+                                style:
+                                    TextStyle(color: Colors.cyan, fontSize: 12),
+                              ),
+                            ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text(
+                              "CANCEL",
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13),
                             ),
                           ),
-                          onPressed: () =>
-                              setDialogState(() => addDelta(delta)),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    _dialogInput(
-                      controller: odoController,
-                      hint: "Bike Odometer at fill (optional, km)",
-                      icon: Icons.speed,
-                      iconColor: Colors.cyan,
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      "Tip: Entering odometer on consecutive fills auto-computes exact KM between tanks.",
-                      style: TextStyle(color: Colors.white38, fontSize: 10),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        if (fill.isDistanceManuallyAdjusted)
-                          TextButton(
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: SwiftTheme.accent,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
                             onPressed: () async {
+                              final kmText = kmController.text.trim();
                               final odoText = odoController.text.trim();
+                              final kmChanged = kmText != initialKmText;
+                              final manualKm = (!kmChanged || kmText.isEmpty)
+                                  ? null
+                                  : double.tryParse(kmText);
                               final odo = odoText.isEmpty
                                   ? null
                                   : double.tryParse(odoText);
+
                               await FuelService.instance.updateFillDistance(
                                 fill.id,
-                                odometerKm: odo,
+                                manualDistanceKm:
+                                    (manualKm != null && manualKm >= 0)
+                                        ? manualKm
+                                        : null,
+                                odometerKm:
+                                    (odo != null && odo >= 0) ? odo : null,
                                 clearOdometer: odoText.isEmpty,
-                                resetToGps: true,
+                                resetToGps: kmChanged && kmText.isEmpty,
                               );
+                              if (odo != null &&
+                                  odo >= 0 &&
+                                  FuelService.instance.latestFill?.id ==
+                                      fill.id) {
+                                await ServiceTrackerService.instance
+                                    .syncFromFuelOdometer(odo, fill.date);
+                              }
                               if (context.mounted) Navigator.pop(context);
                             },
                             child: const Text(
-                              "RESET TO GPS",
-                              style: TextStyle(color: Colors.cyan, fontSize: 12),
+                              "SAVE",
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
                             ),
                           ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text(
-                            "CANCEL",
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: SwiftTheme.accent,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 11,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          onPressed: () async {
-                            final kmText = kmController.text.trim();
-                            final odoText = odoController.text.trim();
-                            final manualKm = kmText.isEmpty
-                                ? null
-                                : double.tryParse(kmText);
-                            final odo = odoText.isEmpty
-                                ? null
-                                : double.tryParse(odoText);
-
-                            await FuelService.instance.updateFillDistance(
-                              fill.id,
-                              manualDistanceKm:
-                                  (manualKm != null && manualKm >= 0)
-                                      ? manualKm
-                                      : null,
-                              odometerKm: (odo != null && odo >= 0) ? odo : null,
-                              clearOdometer: odoText.isEmpty,
-                              resetToGps: kmText.isEmpty,
-                            );
-                            if (context.mounted) Navigator.pop(context);
-                          },
-                          child: const Text(
-                            "SAVE",
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -942,16 +973,18 @@ class _FuelPageState extends State<FuelPage> {
           ? existing!.odometerKm!.toStringAsFixed(1)
           : '',
     );
+    final initialManualText = (existing?.isDistanceManuallyAdjusted ?? false)
+        ? (existing?.distanceSinceFillKm?.toStringAsFixed(1) ?? '')
+        : '';
     final manualKmController = TextEditingController(
-      text: existing?.manualDistanceKm != null
-          ? existing!.manualDistanceKm!.toStringAsFixed(1)
-          : '',
+      text: initialManualText,
     );
     DateTime selectedDate = existing?.date ?? DateTime.now();
 
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -959,14 +992,16 @@ class _FuelPageState extends State<FuelPage> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                16,
-                20,
-                MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  16,
+                  20,
+                  MediaQuery.of(context).viewInsets.bottom + 20,
+                ),
+                child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1102,7 +1137,7 @@ class _FuelPageState extends State<FuelPage> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                          onPressed: () {
+                          onPressed: () async {
                             final liters =
                                 double.tryParse(litersController.text);
                             final cost =
@@ -1112,31 +1147,45 @@ class _FuelPageState extends State<FuelPage> {
                                 ? null
                                 : double.tryParse(odoText);
                             final manualKmText = manualKmController.text.trim();
-                            final manualKm = manualKmText.isEmpty
-                                ? null
-                                : double.tryParse(manualKmText);
+                            final manualKmChanged =
+                                manualKmText != initialManualText;
+                            final manualKm =
+                                (!manualKmChanged || manualKmText.isEmpty)
+                                    ? null
+                                    : double.tryParse(manualKmText);
 
                             if (liters != null && liters > 0) {
                               if (isEdit) {
-                                FuelService.instance.editFill(
+                                await FuelService.instance.editFill(
                                   existing.id,
                                   selectedDate,
                                   liters,
                                   cost,
                                   manualDistanceKm: manualKm,
-                                  clearManualDistance: manualKmText.isEmpty,
+                                  clearManualDistance:
+                                      manualKmChanged && manualKmText.isEmpty,
                                   odometerKm: odo,
                                   clearOdometer: odoText.isEmpty,
                                 );
                               } else {
-                                FuelService.instance.addFill(
+                                await FuelService.instance.addFill(
                                   selectedDate,
                                   liters,
                                   costInr: cost,
                                   odometerKm: odo,
                                 );
                               }
-                              Navigator.pop(context);
+                              final latest = FuelService.instance.latestFill;
+                              if (odo != null &&
+                                  odo >= 0 &&
+                                  latest != null &&
+                                  ((isEdit && latest.id == existing.id) ||
+                                      (!isEdit &&
+                                          latest.date == selectedDate))) {
+                                await ServiceTrackerService.instance
+                                    .syncFromFuelOdometer(odo, selectedDate);
+                              }
+                              if (context.mounted) Navigator.pop(context);
                             }
                           },
                           child: const Text(
@@ -1153,8 +1202,9 @@ class _FuelPageState extends State<FuelPage> {
                   ],
                 ),
               ),
-            );
-          },
+            ),
+          );
+        },
         );
       },
     );

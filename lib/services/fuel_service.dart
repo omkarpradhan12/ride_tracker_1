@@ -14,6 +14,22 @@ class FuelService extends ChangeNotifier {
   List<FuelFill> _fills = [];
   List<FuelFill> get fills => List.unmodifiable(_fills);
 
+  /// Exported prior-quarter fills retained in `mileage_data.json` so all
+  /// lifetime KPIs and dashboard trend charts stay intact after 3-month export.
+  List<FuelFill> _archivedFills = [];
+  List<FuelFill> get archivedFills => List.unmodifiable(_archivedFills);
+
+  List<FuelFill> get _allAnalyticsFills {
+    final byId = <String, FuelFill>{};
+    for (final f in _archivedFills) {
+      byId[f.id] = f;
+    }
+    for (final f in _fills) {
+      byId[f.id] = f;
+    }
+    return byId.values.toList()..sort((a, b) => a.date.compareTo(b.date));
+  }
+
   /// Persistent ride distance ledger keyed by ``<isoDate>_<distanceMeters>``
   /// so mileage remains accurate even after monthly ride files are exported
   /// and removed from the app.
@@ -23,26 +39,30 @@ class FuelService extends ChangeNotifier {
   bool get isLoading => _isLoading;
 
   double get averageMileage {
-    final validFills =
-        _fills.where((f) => f.mileage != null && f.mileage! > 0).toList();
+    final validFills = _allAnalyticsFills
+        .where((f) => f.mileage != null && f.mileage! > 0)
+        .toList();
     if (validFills.isEmpty) return 0.0;
     return validFills.map((f) => f.mileage!).reduce((a, b) => a + b) /
         validFills.length;
   }
 
-  double get totalFuel => _fills.fold(0.0, (sum, f) => sum + f.liters);
+  double get totalFuel =>
+      _allAnalyticsFills.fold(0.0, (sum, f) => sum + f.liters);
 
-  double get totalCostInr => _fills.fold(0.0, (sum, f) => sum + f.costInr);
+  double get totalCostInr =>
+      _allAnalyticsFills.fold(0.0, (sum, f) => sum + f.costInr);
 
   double get averageCostPerLiter {
-    if (_fills.isEmpty || totalFuel <= 0) return 0.0;
+    if (_allAnalyticsFills.isEmpty || totalFuel <= 0) return 0.0;
     return totalCostInr / totalFuel;
   }
 
   /// Average km per rupee (fuel efficiency in distance per cost)
   double get averageKmPerRupee {
-    final validFills =
-        _fills.where((f) => f.kmPerRupee != null && f.kmPerRupee! > 0).toList();
+    final validFills = _allAnalyticsFills
+        .where((f) => f.kmPerRupee != null && f.kmPerRupee! > 0)
+        .toList();
     if (validFills.isEmpty) return 0.0;
     return validFills.map((f) => f.kmPerRupee!).reduce((a, b) => a + b) /
         validFills.length;
@@ -50,7 +70,7 @@ class FuelService extends ChangeNotifier {
 
   /// Average cost per 100 km
   double get averageCostPer100Km {
-    final validFills = _fills
+    final validFills = _allAnalyticsFills
         .where((f) => f.costPer100Km != null && f.costPer100Km! > 0)
         .toList();
     if (validFills.isEmpty) return 0.0;
@@ -75,18 +95,15 @@ class FuelService extends ChangeNotifier {
     return _fills.take(n).toList();
   }
 
-  /// Get cost trend over time (sorted by date ascending for charting)
-  List<FuelFill> getCostTrendData() {
-    final sorted = List<FuelFill>.from(_fills)
-      ..sort((a, b) => a.date.compareTo(b.date));
-    return sorted;
-  }
+  /// Get cost & efficiency trend over time across active + exported fills.
+  List<FuelFill> getCostTrendData() => _allAnalyticsFills;
 
   /// Returns fills belonging to a specific calendar month, sorted newest-first.
   List<FuelFill> getFillsForMonth(int year, int month) {
-    return _fills
+    return _allAnalyticsFills
         .where((f) => f.date.year == year && f.date.month == month)
-        .toList();
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
   }
 
   /// Returns a serializable fuel/mileage summary for a specific month.
@@ -151,6 +168,7 @@ class FuelService extends ChangeNotifier {
 
   Future<void> _loadMileageLedger(Directory dir) async {
     _rideDistances.clear();
+    _archivedFills = [];
     final mileageFile =
         File('${dir.path}${Platform.pathSeparator}$_mileageFileName');
     if (!await mileageFile.exists()) return;
@@ -174,10 +192,34 @@ class FuelService extends ChangeNotifier {
             }
           }
         }
+        final rawArchived = decoded['archivedFills'];
+        if (rawArchived is List) {
+          _archivedFills = rawArchived
+              .whereType<Map>()
+              .map((m) => FuelFill.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+        }
       }
     } catch (e) {
       debugPrint('⚠️ Error reading mileage ledger: $e');
     }
+  }
+
+  /// Archives completed quarterly fuel fills into `mileage_data.json` and
+  /// prunes them from active `fuel_data.json` without losing analytics KPIs/charts.
+  Future<void> archiveCompletedFills(List<FuelFill> fillsToArchive) async {
+    if (fillsToArchive.isEmpty) return;
+    final archiveIds = fillsToArchive.map((f) => f.id).toSet();
+    final existingById = {for (final f in _archivedFills) f.id: f};
+    for (final f in fillsToArchive) {
+      existingById[f.id] = f;
+    }
+    _archivedFills = existingById.values.toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    _fills.removeWhere((f) => archiveIds.contains(f.id));
+    await calculateAllMileage();
+    await saveFills();
+    notifyListeners();
   }
 
   Future<void> _saveMileageLedger() async {
@@ -201,9 +243,12 @@ class FuelService extends ChangeNotifier {
               double.parse(averageCostPer100Km.toStringAsFixed(2)),
           'totalFuelLiters': double.parse(totalFuel.toStringAsFixed(2)),
           'totalCostInr': double.parse(totalCostInr.toStringAsFixed(2)),
-          'fillCount': _fills.length,
+          'fillCount': _allAnalyticsFills.length,
+          'activeFillCount': _fills.length,
+          'archivedFillCount': _archivedFills.length,
           'trackedRideCount': sortedDistances.length,
         },
+        'archivedFills': _archivedFills.map((f) => f.toJson()).toList(),
         'fillsSummary': _fills.map((f) => f.toJson()).toList(),
         'rideDistances': sortedDistances,
       };
@@ -232,16 +277,26 @@ class FuelService extends ChangeNotifier {
     double? manualDistanceKm,
     double? odometerKm,
   }) async {
+    final newId = '${DateTime.now().microsecondsSinceEpoch}_${_fills.length}';
     final newFill = FuelFill(
-      id: '${DateTime.now().microsecondsSinceEpoch}_${_fills.length}',
+      id: newId,
       date: date,
       liters: liters,
       costInr: costInr,
-      manualDistanceKm: manualDistanceKm,
       odometerKm: odometerKm,
     );
     _fills.add(newFill);
     _fills.sort((a, b) => b.date.compareTo(a.date));
+    if (manualDistanceKm != null) {
+      final baseGpsKm = gpsDistanceKmForFill(newId);
+      final idx = _fills.indexWhere((f) => f.id == newId);
+      if (idx != -1) {
+        _fills[idx] = _fills[idx].copyWith(
+          manualDeltaKm: manualDistanceKm - baseGpsKm,
+          clearManualDistance: true,
+        );
+      }
+    }
     await calculateAllMileage();
     await saveFills();
     notifyListeners();
@@ -270,12 +325,22 @@ class FuelService extends ChangeNotifier {
         date: date,
         liters: liters,
         costInr: costInr,
-        manualDistanceKm: manualDistanceKm,
-        clearManualDistance: clearManualDistance,
+        clearManualDistance: true,
+        clearManualDelta: clearManualDistance,
         odometerKm: odometerKm,
         clearOdometer: clearOdometer,
       );
       _fills.sort((a, b) => b.date.compareTo(a.date));
+      if (!clearManualDistance && manualDistanceKm != null) {
+        final baseGpsKm = gpsDistanceKmForFill(id);
+        final updatedIdx = _fills.indexWhere((f) => f.id == id);
+        if (updatedIdx != -1) {
+          _fills[updatedIdx] = _fills[updatedIdx].copyWith(
+            manualDeltaKm: manualDistanceKm - baseGpsKm,
+            clearManualDistance: true,
+          );
+        }
+      }
       await calculateAllMileage();
       await saveFills();
       notifyListeners();
@@ -292,15 +357,34 @@ class FuelService extends ChangeNotifier {
   }) async {
     final index = _fills.indexWhere((f) => f.id == id);
     if (index == -1) return;
+    double? deltaKm;
+    if (!resetToGps && manualDistanceKm != null) {
+      final baseGpsKm = gpsDistanceKmForFill(id);
+      deltaKm = manualDistanceKm - baseGpsKm;
+    }
     _fills[index] = _fills[index].copyWith(
-      manualDistanceKm: resetToGps ? null : manualDistanceKm,
-      clearManualDistance: resetToGps,
+      clearManualDistance: resetToGps || manualDistanceKm != null,
+      manualDeltaKm: resetToGps ? null : deltaKm,
+      clearManualDelta: resetToGps,
       odometerKm: clearOdometer ? null : odometerKm,
       clearOdometer: clearOdometer,
     );
     await calculateAllMileage();
     await saveFills();
     notifyListeners();
+  }
+
+  /// Returns raw GPS-tracked distance (in km) recorded at or before [cutoff].
+  double gpsDistanceKmUpTo(DateTime cutoff) {
+    double totalMeters = 0.0;
+    for (final ride in _rideDistances.values) {
+      final rawDate = ride['date'] as String?;
+      final rideDate = rawDate != null ? DateTime.tryParse(rawDate) : null;
+      if (rideDate != null && !rideDate.isAfter(cutoff)) {
+        totalMeters += (ride['distance'] as num).toDouble();
+      }
+    }
+    return totalMeters / 1000.0;
   }
 
   /// Returns raw GPS-tracked distance (in km) for [fillId]'s period.
@@ -425,6 +509,7 @@ class FuelService extends ChangeNotifier {
   Future<void> calculateAllMileage() async {
     if (_fills.isEmpty) {
       await _saveMileageLedger();
+      notifyListeners();
       return;
     }
 
@@ -438,9 +523,10 @@ class FuelService extends ChangeNotifier {
     final sortedFills = List<FuelFill>.from(_fills)
       ..sort((a, b) => a.date.compareTo(b.date));
     final now = DateTime.now();
+    bool migratedLegacyManual = false;
 
     for (int i = 0; i < sortedFills.length; i++) {
-      final currentFill = sortedFills[i];
+      var currentFill = sortedFills[i];
       final endDate = i + 1 < sortedFills.length ? sortedFills[i + 1].date : now;
 
       final gpsKm = _gpsDistanceKmBetween(rides, currentFill.date, endDate);
@@ -453,8 +539,26 @@ class FuelService extends ChangeNotifier {
         }
       }
 
-      final effectiveDistanceKm =
-          currentFill.manualDistanceKm ?? odoDeltaKm ?? gpsKm;
+      // Migrate legacy fixed manualDistanceKm into a non-freezing GPS offset so
+      // subsequent rides continue adding onto this fill until the next fill.
+      if (currentFill.manualDeltaKm == null &&
+          currentFill.manualDistanceKm != null &&
+          odoDeltaKm == null) {
+        final migrated = currentFill.copyWith(
+          manualDeltaKm: currentFill.manualDistanceKm! - gpsKm,
+          clearManualDistance: true,
+        );
+        final idx = _fills.indexWhere((f) => f.id == currentFill.id);
+        if (idx != -1) _fills[idx] = migrated;
+        currentFill = migrated;
+        migratedLegacyManual = true;
+      }
+
+      final double? adjustedGpsKm = currentFill.manualDeltaKm != null
+          ? (gpsKm + currentFill.manualDeltaKm!).clamp(0.0, double.infinity)
+          : null;
+
+      final effectiveDistanceKm = odoDeltaKm ?? adjustedGpsKm ?? gpsKm;
 
       currentFill.distanceSinceFillKm = effectiveDistanceKm;
 
@@ -465,6 +569,9 @@ class FuelService extends ChangeNotifier {
       }
     }
 
+    if (migratedLegacyManual) {
+      await saveFills();
+    }
     await _saveMileageLedger();
     notifyListeners();
   }

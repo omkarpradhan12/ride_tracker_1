@@ -535,6 +535,8 @@ class HistoryPageState extends State<HistoryPage> {
               children: [
                 _buildActiveTotalsHeader(),
                 _buildSearchAndFilters(),
+                if (isSelectionMode && !isArchiveView && !isViewingArchived)
+                  _buildBundleDropDock(),
                 Expanded(
                   child: visibleIndices.isEmpty
                       ? const Center(
@@ -892,6 +894,71 @@ class HistoryPageState extends State<HistoryPage> {
               ),
             ),
             if (isSelectionMode) ...[
+              Draggable<List<Map<String, dynamic>>>(
+                data: selectedRides.contains(index)
+                    ? _selectedRideMaps()
+                    : [Map<String, dynamic>.from(ride)],
+                feedback: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: SwiftTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: SwiftTheme.accent, width: 1.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.layers, color: SwiftTheme.accent, size: 18),
+                        const SizedBox(width: 8),
+                        Builder(
+                          builder: (_) {
+                            final moveCount = selectedRides.contains(index)
+                                ? selectedRides.length
+                                : 1;
+                            return Text(
+                              'Move $moveCount ride${moveCount == 1 ? '' : 's'} to bundle',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                childWhenDragging: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(
+                    Icons.drag_indicator,
+                    color: Colors.white24,
+                    size: 22,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(
+                    Icons.drag_indicator,
+                    color: selectedRides.contains(index)
+                        ? SwiftTheme.accent
+                        : Colors.white38,
+                    size: 22,
+                  ),
+                ),
+              ),
               Checkbox(
                 value: selectedRides.contains(index),
                 onChanged: (value) => setState(() {
@@ -1104,8 +1171,15 @@ class HistoryPageState extends State<HistoryPage> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Avg ${avgKm.toStringAsFixed(1)} km • Total ${(totalDistMeters / 1000).toStringAsFixed(1)} km',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    runs.isEmpty
+                        ? 'Empty bundle shell • Ready for matching rides'
+                        : 'Avg ${avgKm.toStringAsFixed(1)} km • Total ${(totalDistMeters / 1000).toStringAsFixed(1)} km',
+                    style: TextStyle(
+                      color: runs.isEmpty ? Colors.white54 : Colors.white70,
+                      fontSize: 12,
+                      fontStyle:
+                          runs.isEmpty ? FontStyle.italic : FontStyle.normal,
+                    ),
                   ),
                 ],
               ),
@@ -1296,6 +1370,7 @@ class HistoryPageState extends State<HistoryPage> {
     final result = await showModalBottomSheet<MergeStudioResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -1362,16 +1437,21 @@ class HistoryPageState extends State<HistoryPage> {
 
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
             const Text(
               'ADD RIDE TO BUNDLE',
               style: TextStyle(
@@ -1484,7 +1564,213 @@ class HistoryPageState extends State<HistoryPage> {
               ),
             ),
           ],
+            ),
+          ),
         ),
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _selectedRideMaps() {
+    final sorted = selectedRides.toList()..sort();
+    return [
+      for (final idx in sorted)
+        if (idx >= 0 &&
+            idx < rides.length &&
+            rides[idx] is Map &&
+            rides[idx]['type'] != 'commute_stack')
+          Map<String, dynamic>.from(rides[idx] as Map),
+    ];
+  }
+
+  Future<void> _dropRidesOntoBundle(
+    List<Map<String, dynamic>> incoming,
+    Map<String, dynamic> targetStack,
+  ) async {
+    if (incoming.isEmpty) return;
+    await RideMergeService.instance.appendRidesToStack(targetStack, incoming);
+    if (!mounted) return;
+    final bundleName = (targetStack['name'] as String?) ?? 'Bundle';
+    setState(() {
+      isSelectionMode = false;
+      selectedRides.clear();
+    });
+    reload();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Moved ${incoming.length} ride(s) to "$bundleName"'),
+      ),
+    );
+  }
+
+  Widget _buildBundleDropDock() {
+    final bundles = rides
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .where((m) => m['type'] == 'commute_stack')
+        .toList();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: SwiftTheme.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: SwiftTheme.accent.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.swipe_up_alt, color: SwiftTheme.accent, size: 15),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  selectedRides.isEmpty
+                      ? 'SELECT RIDES & DRAG HANDLE ONTO A BUNDLE'
+                      : 'DRAG ${selectedRides.length} SELECTED (OR TAP BUNDLE) TO ADD',
+                  style: TextStyle(
+                    color: SwiftTheme.accent,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.8,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ...bundles.map((stack) {
+                  final name = (stack['name'] as String?) ?? 'Bundle';
+                  final count = ((stack['runs'] as List?)?.length ?? 0);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: DragTarget<List<Map<String, dynamic>>>(
+                      onWillAcceptWithDetails: (details) =>
+                          details.data.isNotEmpty,
+                      onAcceptWithDetails: (details) =>
+                          _dropRidesOntoBundle(details.data, stack),
+                      builder: (context, candidateData, _) {
+                        final hovering = candidateData.isNotEmpty;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: selectedRides.isNotEmpty
+                              ? () => _dropRidesOntoBundle(
+                                    _selectedRideMaps(),
+                                    stack,
+                                  )
+                              : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: hovering
+                                  ? SwiftTheme.accent
+                                  : SwiftTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: hovering
+                                    ? SwiftTheme.accent
+                                    : SwiftTheme.borderAccent,
+                                width: hovering ? 1.8 : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.layers,
+                                  size: 14,
+                                  color: hovering
+                                      ? Colors.black
+                                      : SwiftTheme.accent,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '$name ($count)',
+                                  style: TextStyle(
+                                    color:
+                                        hovering ? Colors.black : Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                }),
+                DragTarget<List<Map<String, dynamic>>>(
+                  onWillAcceptWithDetails: (details) => details.data.isNotEmpty,
+                  onAcceptWithDetails: (details) => _openMergeStudio(
+                    initialMode: MergeStudioMode.stack,
+                    preselected: details.data,
+                  ),
+                  builder: (context, candidateData, _) {
+                    final hovering = candidateData.isNotEmpty;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: selectedRides.isNotEmpty
+                          ? () => _openMergeStudio(
+                                initialMode: MergeStudioMode.stack,
+                              )
+                          : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovering
+                              ? SwiftTheme.green
+                              : SwiftTheme.green.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: SwiftTheme.green.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add,
+                              size: 15,
+                              color: hovering ? Colors.black : SwiftTheme.green,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'New Bundle',
+                              style: TextStyle(
+                                color: hovering ? Colors.black : SwiftTheme.green,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

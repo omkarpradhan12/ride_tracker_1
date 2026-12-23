@@ -6,7 +6,9 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/fuel_fill.dart';
 import 'fuel_service.dart';
+import 'ride_merge_service.dart';
 import 'ride_service.dart';
 
 class MonthlyExportOutcome {
@@ -14,15 +16,20 @@ class MonthlyExportOutcome {
   final int exportedRideCount;
   final List<File> reportFiles;
   final bool savedToFallbackDir;
+  final int exportedFuelCount;
+  final List<String> exportedFuelQuarters;
 
   const MonthlyExportOutcome({
     required this.exportedMonthLabels,
     required this.exportedRideCount,
     required this.reportFiles,
     this.savedToFallbackDir = false,
+    this.exportedFuelCount = 0,
+    this.exportedFuelQuarters = const [],
   });
 
-  bool get didExport => exportedRideCount > 0 && reportFiles.isNotEmpty;
+  bool get didExport =>
+      (exportedRideCount + exportedFuelCount) > 0 && reportFiles.isNotEmpty;
 }
 
 class MonthlyReportService extends ChangeNotifier {
@@ -32,6 +39,7 @@ class MonthlyReportService extends ChangeNotifier {
   static const String _prefLastExportMonth = 'last_auto_export_month';
   static const String _prefAutoExportEnabled = 'auto_export_enabled';
   static const String _reportPrefix = 'swiftride_report_';
+  static const String _fuelReportPrefix = 'swiftride_fuel_report_';
 
   bool _isRunning = false;
   bool get isRunning => _isRunning;
@@ -47,10 +55,20 @@ class MonthlyReportService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Checks if there are completed previous-month rides on disk and
-  /// automatically exports each completed month into a JSON report file,
-  /// then removes those rides and their local photos from the app while
-  /// preserving fuel mileage in `mileage_data.json`.
+  static int _quarterIndex(DateTime dt) => dt.year * 4 + ((dt.month - 1) ~/ 3);
+
+  static String _quarterKey(DateTime dt) {
+    final q = ((dt.month - 1) ~/ 3) + 1;
+    return '${dt.year}-Q$q';
+  }
+
+  /// Checks if there are completed previous-month rides (including runs inside
+  /// commute bundles) or completed 3-month fuel periods to export.
+  /// - Standalone rides (including named/combined rides) are exported & removed.
+  /// - Commute bundle runs are exported & pruned while keeping the empty
+  ///   `commute_*.json` bundle shell + anchor route so future rides keep matching.
+  /// - Fuel fills from completed prior 3-month quarters (keeping latest fill)
+  ///   are exported & archived in `mileage_data.json` so all analytics/charts persist.
   Future<MonthlyExportOutcome> runAutoExportIfNeeded({DateTime? now}) async {
     if (_isRunning) {
       return const MonthlyExportOutcome(
@@ -74,76 +92,101 @@ class MonthlyReportService extends ChangeNotifier {
       notifyListeners();
 
       final current = now ?? DateTime.now();
-      final allRides = await RideService.instance.loadAllRides(
+      final allStandalone = await RideService.instance.loadAllRides(
+        attachFilePath: true,
+      );
+      final allStacks = await RideMergeService.instance.loadAllCommuteStacks(
         attachFilePath: true,
       );
 
-      final Map<String, List<Map<String, dynamic>>> ridesByMonth = {};
-      for (final ride in allRides) {
+      final Map<String, List<_MonthRideEntry>> entriesByMonth = {};
+
+      for (final ride in allStandalone) {
         final rideDate = _parseRideDate(ride);
         if (rideDate == null) continue;
-
         final isPastMonth = rideDate.year < current.year ||
             (rideDate.year == current.year && rideDate.month < current.month);
         if (!isPastMonth) continue;
 
         final monthKey =
             '${rideDate.year}-${rideDate.month.toString().padLeft(2, '0')}';
-        ridesByMonth.putIfAbsent(monthKey, () => []).add(ride);
+        entriesByMonth
+            .putIfAbsent(monthKey, () => [])
+            .add(_MonthRideEntry(ride: ride));
       }
 
-      if (ridesByMonth.isEmpty) {
-        await _saveLastCheckedMonth(current);
-        return const MonthlyExportOutcome(
-          exportedMonthLabels: [],
-          exportedRideCount: 0,
-          reportFiles: [],
-        );
+      for (final stack in allStacks) {
+        final rawRuns = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
+        for (int i = 0; i < rawRuns.length; i++) {
+          final run = Map<String, dynamic>.from(rawRuns[i]);
+          final rideDate = _parseRideDate(run);
+          if (rideDate == null) continue;
+          final isPastMonth = rideDate.year < current.year ||
+              (rideDate.year == current.year && rideDate.month < current.month);
+          if (!isPastMonth) continue;
+
+          final monthKey =
+              '${rideDate.year}-${rideDate.month.toString().padLeft(2, '0')}';
+          entriesByMonth.putIfAbsent(monthKey, () => []).add(
+                _MonthRideEntry(
+                  ride: {
+                    ...run,
+                    if (stack['id'] != null) 'bundleId': stack['id'],
+                    if (stack['name'] != null) 'bundleName': stack['name'],
+                  },
+                  sourceStack: stack,
+                  runDateKey: (run['date'] ?? run['startTime'])?.toString(),
+                ),
+              );
+        }
       }
 
-      // Persist all ride distances into `mileage_data.json` BEFORE removing any files.
-      await FuelService.instance.syncRideDistancesFromDisk();
-
-      final sortedMonthKeys = ridesByMonth.keys.toList()..sort();
+      final sortedMonthKeys = entriesByMonth.keys.toList()..sort();
       final exportedLabels = <String>[];
       final reportFiles = <File>[];
       int exportedCount = 0;
       bool usedFallback = false;
 
-      for (final monthKey in sortedMonthKeys) {
-        final parts = monthKey.split('-');
-        final year = int.parse(parts[0]);
-        final month = int.parse(parts[1]);
-        final monthRides = ridesByMonth[monthKey]!;
+      if (sortedMonthKeys.isNotEmpty) {
+        // Persist all ride distances into `mileage_data.json` BEFORE removing files.
+        await FuelService.instance.syncRideDistancesFromDisk();
 
-        final writeResult = await _exportMonthRides(
-          year: year,
-          month: month,
-          monthRides: monthRides,
-          exportedAt: current,
-        );
+        for (final monthKey in sortedMonthKeys) {
+          final parts = monthKey.split('-');
+          final year = int.parse(parts[0]);
+          final month = int.parse(parts[1]);
+          final monthEntries = entriesByMonth[monthKey]!;
+          final monthRides = monthEntries.map((e) => e.ride).toList();
 
-        if (writeResult == null) continue;
-        if (writeResult.usedFallback) usedFallback = true;
-
-        // Verify written file before deleting rides from active app storage.
-        if (await writeResult.file.exists() &&
-            await writeResult.file.length() > 0) {
-          for (final ride in monthRides) {
-            await RideService.instance.deleteRideAndPhotos(
-              ride,
-              removeMileageRecord: false,
-            );
-          }
-          exportedLabels.add(
-            DateFormat('MMMM yyyy').format(DateTime(year, month)),
+          final writeResult = await _exportMonthRides(
+            year: year,
+            month: month,
+            monthRides: monthRides,
+            exportedAt: current,
           );
-          exportedCount += monthRides.length;
-          reportFiles.add(writeResult.file);
+
+          if (writeResult == null) continue;
+          if (writeResult.usedFallback) usedFallback = true;
+
+          if (await writeResult.file.exists() &&
+              await writeResult.file.length() > 0) {
+            await _pruneExportedEntries(monthEntries);
+            exportedLabels.add(
+              DateFormat('MMMM yyyy').format(DateTime(year, month)),
+            );
+            exportedCount += monthEntries.length;
+            reportFiles.add(writeResult.file);
+          }
         }
+
+        await FuelService.instance.calculateAllMileage();
       }
 
-      await FuelService.instance.calculateAllMileage();
+      // 3-month quarterly fuel auto-export preserving lifetime KPIs & charts.
+      final fuelOutcome = await _exportCompletedFuelQuarters(current);
+      if (fuelOutcome.usedFallback) usedFallback = true;
+      reportFiles.addAll(fuelOutcome.reportFiles);
+
       await _saveLastCheckedMonth(current);
 
       return MonthlyExportOutcome(
@@ -151,6 +194,8 @@ class MonthlyReportService extends ChangeNotifier {
         exportedRideCount: exportedCount,
         reportFiles: reportFiles,
         savedToFallbackDir: usedFallback,
+        exportedFuelCount: fuelOutcome.exportedFuelCount,
+        exportedFuelQuarters: fuelOutcome.exportedQuarters,
       );
     } catch (e) {
       debugPrint('❌ Auto-export failed: $e');
@@ -165,23 +210,187 @@ class MonthlyReportService extends ChangeNotifier {
     }
   }
 
+  /// Removes exported standalone rides and prunes exported runs from commute
+  /// bundles while keeping each `commute_*.json` bundle shell + anchor route.
+  Future<void> _pruneExportedEntries(List<_MonthRideEntry> entries) async {
+    final Map<String, Set<String>> pruneDatesByStackPath = {};
+    final Map<String, Map<String, dynamic>> stacksByPath = {};
+
+    for (final entry in entries) {
+      if (entry.sourceStack == null) {
+        await RideService.instance.deleteRideAndPhotos(
+          entry.ride,
+          removeMileageRecord: false,
+        );
+      } else {
+        await RideService.instance.deleteRideAndPhotos(
+          Map<String, dynamic>.from(entry.ride)..remove('filePath'),
+          removeMileageRecord: false,
+        );
+        final stackPath = entry.sourceStack!['filePath'] as String?;
+        final dateKey = entry.runDateKey;
+        if (stackPath != null && dateKey != null) {
+          stacksByPath[stackPath] = entry.sourceStack!;
+          pruneDatesByStackPath.putIfAbsent(stackPath, () => {}).add(dateKey);
+        }
+      }
+    }
+
+    for (final entry in pruneDatesByStackPath.entries) {
+      final stackPath = entry.key;
+      final pruneKeys = entry.value;
+      final stack = stacksByPath[stackPath]!;
+      final rawRuns = (stack['runs'] as List?)
+              ?.whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList() ??
+          [];
+      if (stack['anchorRoute'] == null && rawRuns.isNotEmpty) {
+        stack.addAll(
+          RideMergeService.instance.extractAnchorMetadata(rawRuns.first),
+        );
+      }
+      final remainingRuns = rawRuns.where((r) {
+        final k = (r['date'] ?? r['startTime'])?.toString();
+        return k == null || !pruneKeys.contains(k);
+      }).toList();
+
+      stack['runs'] = remainingRuns;
+      final toWrite = Map<String, dynamic>.from(stack)
+        ..remove('filePath')
+        ..['runs'] = remainingRuns;
+      await File(stackPath).writeAsString(jsonEncode(toWrite));
+    }
+  }
+
+  Future<_FuelQuarterExportResult> _exportCompletedFuelQuarters(
+    DateTime current,
+  ) async {
+    final activeFills = FuelService.instance.fills;
+    if (activeFills.length <= 1) {
+      return const _FuelQuarterExportResult();
+    }
+
+    final currentQIdx = _quarterIndex(current);
+    final latestFillId = activeFills.first.id;
+    final Map<String, List<FuelFill>> fillsByQuarter = {};
+
+    for (final fill in activeFills) {
+      if (fill.id == latestFillId) continue;
+      if (_quarterIndex(fill.date) < currentQIdx) {
+        final qKey = _quarterKey(fill.date);
+        fillsByQuarter.putIfAbsent(qKey, () => []).add(fill);
+      }
+    }
+
+    if (fillsByQuarter.isEmpty) {
+      return const _FuelQuarterExportResult();
+    }
+
+    await FuelService.instance.calculateAllMileage();
+
+    final sortedKeys = fillsByQuarter.keys.toList()..sort();
+    final files = <File>[];
+    final quarters = <String>[];
+    int exportedCount = 0;
+    bool usedFallback = false;
+
+    for (final qKey in sortedKeys) {
+      final quarterFills = fillsByQuarter[qKey]!;
+      final liters = quarterFills.fold(0.0, (s, f) => s + f.liters);
+      final cost = quarterFills.fold(0.0, (s, f) => s + f.costInr);
+      final validMileages = quarterFills
+          .where((f) => f.mileage != null && f.mileage! > 0)
+          .map((f) => f.mileage!)
+          .toList();
+      final avgMileage = validMileages.isEmpty
+          ? 0.0
+          : validMileages.reduce((a, b) => a + b) / validMileages.length;
+
+      final payload = jsonEncode({
+        'formatVersion': 1,
+        'reportType': 'quarterly_fuel',
+        'quarter': qKey,
+        'exportedAt': current.toIso8601String(),
+        'summary': {
+          'fillCount': quarterFills.length,
+          'totalFuelLiters': double.parse(liters.toStringAsFixed(2)),
+          'totalFuelCostInr': double.parse(cost.toStringAsFixed(2)),
+          'averageMileageKmL': double.parse(avgMileage.toStringAsFixed(2)),
+        },
+        'fills': quarterFills.map((f) => f.toJson()).toList(),
+      });
+
+      final writeResult = await _writeReportFile(
+        prefix: _fuelReportPrefix,
+        periodKey: qKey,
+        content: payload,
+      );
+      if (writeResult == null) continue;
+      if (writeResult.usedFallback) usedFallback = true;
+
+      if (await writeResult.file.exists() &&
+          await writeResult.file.length() > 0) {
+        await FuelService.instance.archiveCompletedFills(quarterFills);
+        files.add(writeResult.file);
+        quarters.add(qKey);
+        exportedCount += quarterFills.length;
+      }
+    }
+
+    return _FuelQuarterExportResult(
+      exportedFuelCount: exportedCount,
+      exportedQuarters: quarters,
+      reportFiles: files,
+      usedFallback: usedFallback,
+    );
+  }
+
   /// Exports a specific month manually. When [removeFromApp] is true,
-  /// removes exported rides and their photos after verifying the report file.
+  /// removes exported standalone rides, prunes exported runs from commute
+  /// bundles (preserving empty bundle shells), and leaves `mileage_data.json` intact.
   Future<File?> exportMonthManually({
     required int year,
     required int month,
     bool removeFromApp = false,
   }) async {
-    final allRides = await RideService.instance.loadAllRides(
+    final allStandalone = await RideService.instance.loadAllRides(
       attachFilePath: true,
     );
-    final monthRides = allRides.where((ride) {
+    final allStacks = await RideMergeService.instance.loadAllCommuteStacks(
+      attachFilePath: true,
+    );
+
+    final monthEntries = <_MonthRideEntry>[];
+    for (final ride in allStandalone) {
       final dt = _parseRideDate(ride);
-      return dt != null && dt.year == year && dt.month == month;
-    }).toList();
+      if (dt != null && dt.year == year && dt.month == month) {
+        monthEntries.add(_MonthRideEntry(ride: ride));
+      }
+    }
+    for (final stack in allStacks) {
+      final rawRuns = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
+      for (final raw in rawRuns) {
+        final run = Map<String, dynamic>.from(raw);
+        final dt = _parseRideDate(run);
+        if (dt != null && dt.year == year && dt.month == month) {
+          monthEntries.add(
+            _MonthRideEntry(
+              ride: {
+                ...run,
+                if (stack['id'] != null) 'bundleId': stack['id'],
+                if (stack['name'] != null) 'bundleName': stack['name'],
+              },
+              sourceStack: stack,
+              runDateKey: (run['date'] ?? run['startTime'])?.toString(),
+            ),
+          );
+        }
+      }
+    }
 
     final monthFills = FuelService.instance.getFillsForMonth(year, month);
-    if (monthRides.isEmpty && monthFills.isEmpty) {
+    if (monthEntries.isEmpty && monthFills.isEmpty) {
       return null;
     }
 
@@ -190,7 +399,7 @@ class MonthlyReportService extends ChangeNotifier {
     final writeResult = await _exportMonthRides(
       year: year,
       month: month,
-      monthRides: monthRides,
+      monthRides: monthEntries.map((e) => e.ride).toList(),
       exportedAt: DateTime.now(),
     );
 
@@ -199,12 +408,7 @@ class MonthlyReportService extends ChangeNotifier {
     if (removeFromApp &&
         await writeResult.file.exists() &&
         await writeResult.file.length() > 0) {
-      for (final ride in monthRides) {
-        await RideService.instance.deleteRideAndPhotos(
-          ride,
-          removeMileageRecord: false,
-        );
-      }
+      await _pruneExportedEntries(monthEntries);
       await FuelService.instance.calculateAllMileage();
     }
 
@@ -275,17 +479,22 @@ class MonthlyReportService extends ChangeNotifier {
       'fuel_fills': monthFills.map((f) => f.toJson()).toList(),
     });
 
-    return _writeReportFile(monthKey: monthKey, content: reportPayload);
+    return _writeReportFile(
+      prefix: _reportPrefix,
+      periodKey: monthKey,
+      content: reportPayload,
+    );
   }
 
   Future<_WriteResult?> _writeReportFile({
-    required String monthKey,
+    required String prefix,
+    required String periodKey,
     required String content,
   }) async {
     final primaryDir = await RideService.instance.resolveExportDirectory();
     if (primaryDir != null) {
       try {
-        final file = await _uniqueReportFile(primaryDir, monthKey);
+        final file = await _uniqueReportFile(primaryDir, prefix, periodKey);
         await file.writeAsString(content);
         return _WriteResult(file: file, usedFallback: false);
       } catch (e) {
@@ -296,7 +505,7 @@ class MonthlyReportService extends ChangeNotifier {
 
     try {
       final fallbackDir = await _getFallbackReportsDir();
-      final file = await _uniqueReportFile(fallbackDir, monthKey);
+      final file = await _uniqueReportFile(fallbackDir, prefix, periodKey);
       await file.writeAsString(content);
       return _WriteResult(file: file, usedFallback: true);
     } catch (e) {
@@ -305,13 +514,17 @@ class MonthlyReportService extends ChangeNotifier {
     }
   }
 
-  Future<File> _uniqueReportFile(Directory dir, String monthKey) async {
+  Future<File> _uniqueReportFile(
+    Directory dir,
+    String prefix,
+    String periodKey,
+  ) async {
     final baseFile =
-        File('${dir.path}${Platform.pathSeparator}$_reportPrefix$monthKey.json');
+        File('${dir.path}${Platform.pathSeparator}$prefix$periodKey.json');
     if (!await baseFile.exists()) return baseFile;
     final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return File(
-      '${dir.path}${Platform.pathSeparator}$_reportPrefix${monthKey}_$stamp.json',
+      '${dir.path}${Platform.pathSeparator}$prefix${periodKey}_$stamp.json',
     );
   }
 
@@ -471,4 +684,30 @@ class _WriteResult {
   final bool usedFallback;
 
   const _WriteResult({required this.file, required this.usedFallback});
+}
+
+class _MonthRideEntry {
+  final Map<String, dynamic> ride;
+  final Map<String, dynamic>? sourceStack;
+  final String? runDateKey;
+
+  const _MonthRideEntry({
+    required this.ride,
+    this.sourceStack,
+    this.runDateKey,
+  });
+}
+
+class _FuelQuarterExportResult {
+  final int exportedFuelCount;
+  final List<String> exportedQuarters;
+  final List<File> reportFiles;
+  final bool usedFallback;
+
+  const _FuelQuarterExportResult({
+    this.exportedFuelCount = 0,
+    this.exportedQuarters = const [],
+    this.reportFiles = const [],
+    this.usedFallback = false,
+  });
 }

@@ -362,6 +362,38 @@ class RideMergeService {
     return copy;
   }
 
+  /// Extracts lightweight anchor route & distance metadata so an empty
+  /// commute bundle shell can continue matching future rides after runs expire.
+  Map<String, dynamic> extractAnchorMetadata(Map<String, dynamic> run) {
+    final pts = RideExportHelper.parseRoutePoints(run['route']);
+    final startRaw = (run['startDate'] ?? run['date'] ?? run['startTime'])
+        ?.toString();
+    return {
+      if (pts.length >= 2)
+        'anchorRoute': pts.map((p) => [p.latitude, p.longitude]).toList(),
+      'anchorDistanceMeters': _rideDistanceMeters(run),
+      if (startRaw != null) 'anchorStartTime': startRaw,
+    };
+  }
+
+  Map<String, dynamic>? _anchorRunForStack(Map<String, dynamic> stack) {
+    final runs = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
+    if (runs.isNotEmpty) {
+      return Map<String, dynamic>.from(runs.first);
+    }
+    final anchorRoute = stack['anchorRoute'];
+    final anchorDist = (stack['anchorDistanceMeters'] as num?)?.toDouble();
+    if (anchorRoute is List && anchorRoute.length >= 2 && anchorDist != null) {
+      return <String, dynamic>{
+        'route': anchorRoute,
+        'distance': anchorDist,
+        if (stack['anchorStartTime'] != null)
+          'startDate': stack['anchorStartTime'],
+      };
+    }
+    return null;
+  }
+
   /// Creates a Superimposed Commute Stack from [selectedRides] and moves those
   /// ride files out of the main individual ride list while keeping `mileage_data.json`
   /// intact for every individual run.
@@ -383,6 +415,7 @@ class RideMergeService {
       'name': name.trim(),
       'createdAt': DateTime.now().toIso8601String(),
       'autoCreated': autoCreated,
+      ...extractAnchorMetadata(runs.first),
       'runs': runs,
     };
 
@@ -429,6 +462,9 @@ class RideMergeService {
     }
 
     existingRuns.sort((a, b) => _rideEndTime(b).compareTo(_rideEndTime(a)));
+    if (stack['anchorRoute'] == null && existingRuns.isNotEmpty) {
+      stack.addAll(extractAnchorMetadata(existingRuns.first));
+    }
     stack['runs'] = existingRuns;
     final toSave = Map<String, dynamic>.from(stack)
       ..remove('filePath')
@@ -443,11 +479,11 @@ class RideMergeService {
     Map<String, dynamic> ride,
     Map<String, dynamic> stack,
   ) {
-    final runs = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
-    if (runs.isEmpty) return false;
+    final anchor = _anchorRunForStack(stack);
+    if (anchor == null) return false;
     return _ridesMatchCommute(
       ride,
-      Map<String, dynamic>.from(runs.first),
+      anchor,
       respectTimeWindow: false,
     );
   }
@@ -526,11 +562,10 @@ class RideMergeService {
     final groups = <CommuteCandidateGroup>[];
     final assigned = <int>{};
 
-    // First match against existing commute stacks.
+    // First match against existing commute stacks (including empty shells).
     for (final stack in stacks) {
-      final runs = (stack['runs'] as List?)?.whereType<Map>().toList() ?? [];
-      if (runs.isEmpty) continue;
-      final anchor = Map<String, dynamic>.from(runs.first);
+      final anchor = _anchorRunForStack(stack);
+      if (anchor == null) continue;
       final matches = <Map<String, dynamic>>[];
 
       for (int i = 0; i < unbundledCandidates.length; i++) {

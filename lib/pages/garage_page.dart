@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../models/service_task.dart';
+import '../services/fuel_service.dart';
 import '../services/service_tracker_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
@@ -19,6 +20,7 @@ class GaragePageState extends State<GaragePage> {
     return ListenableBuilder(
       listenable: Listenable.merge([
         ServiceTrackerService.instance,
+        FuelService.instance,
         SettingsService.instance,
       ]),
       builder: (context, _) {
@@ -631,20 +633,23 @@ class GaragePageState extends State<GaragePage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: SwiftTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              18,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: Column(
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                18,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -765,7 +770,8 @@ class GaragePageState extends State<GaragePage> {
                 ),
               ],
             ),
-          );
+          ),
+        );
         },
       ),
     );
