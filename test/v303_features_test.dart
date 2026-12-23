@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,6 +17,7 @@ import 'package:ride_tracker_1/services/monthly_report_service.dart';
 import 'package:ride_tracker_1/services/ride_merge_service.dart';
 import 'package:ride_tracker_1/services/ride_service.dart';
 import 'package:ride_tracker_1/services/service_tracker_service.dart';
+import 'package:ride_tracker_1/widgets/elevation_widgets.dart';
 
 class _V303TestPathProvider extends PathProviderPlatform
     with MockPlatformInterfaceMixin {
@@ -425,5 +428,52 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('4 RUNS'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Route3DOrbitView shows tilted FlutterMap floor, clamps pitch below horizon, and resets cleanly',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 450,
+            child: Route3DOrbitView(
+              route: const [
+                LatLng(18.450, 73.800),
+                LatLng(18.460, 73.790),
+                LatLng(18.470, 73.780),
+              ],
+              elevations: const [580.0, 820.0, 1080.0],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FlutterMap), findsOneWidget);
+    expect(find.text('Drag to orbit & tilt 3D terrain ribbon'), findsOneWidget);
+    expect(find.text('Angle 35° • 1.0x'), findsOneWidget);
+
+    // Drag upward strongly to tilt toward & slightly below horizon (never flips 260°).
+    await tester.drag(find.byType(Route3DOrbitView), const Offset(120, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('Angle -12° • 1.0x'), findsOneWidget);
+
+    // Toggle minimal grid mode hides FlutterMap, toggling back restores it.
+    await tester.tap(find.byIcon(Icons.grid_on));
+    await tester.pumpAndSettle();
+    expect(find.byType(FlutterMap), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.map));
+    await tester.pumpAndSettle();
+    expect(find.byType(FlutterMap), findsOneWidget);
+
+    // Reset camera restores initial 35° angle.
+    await tester.tap(find.byTooltip('Reset 3D camera'));
+    await tester.pumpAndSettle();
+    expect(find.text('Angle 35° • 1.0x'), findsOneWidget);
   });
 }
